@@ -17,6 +17,8 @@ export type Agent = 'claude' | 'codex' | 'opencode';
 export type InstallOptions = {
   home?: string;
   claudeFile?: string;
+  /** One Claude account's CLAUDE_CONFIG_DIR; hooks go to its settings.json. */
+  claudeConfigDir?: string;
   codexFile?: string;
   opencodeFile?: string;
   node?: string;
@@ -41,7 +43,7 @@ function baseArgv(opts: InstallOptions) {
 }
 export function hookCommand(
   agent: Agent,
-  phase: 'session' | 'prompt' | 'tool' | 'gate',
+  phase: 'session' | 'prompt' | 'tool' | 'gate' | 'done',
   opts: InstallOptions = {},
 ) {
   const base = baseArgv(opts);
@@ -87,7 +89,7 @@ function own(entry: unknown): boolean {
 // Own commands are tagged with a benign statusMessage to make safe removal deterministic.
 function stripOwn(config: HookConfig) {
   const hooks = ensureHooks(config);
-  for (const event of ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'PreToolUse']) {
+  for (const event of ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'PreToolUse', 'Stop']) {
     const list = hooks[event];
     if (!Array.isArray(list)) {
       continue;
@@ -119,11 +121,8 @@ function add(config: HookConfig, agent: Agent, opts: InstallOptions) {
     ['UserPromptSubmit', 'prompt'],
     ['PostToolUse', 'tool'],
     ['PreToolUse', 'gate'],
+    ['Stop', 'done'],
   ] as const) {
-    // Only Claude needs the edit gate: it skips index-only styles, Codex loads them.
-    if (phase === 'gate' && agent !== 'claude') {
-      continue;
-    }
     const handler: JsonObject = {
       type: 'command',
       command: hookCommand(agent, phase, opts),
@@ -141,9 +140,17 @@ function add(config: HookConfig, agent: Agent, opts: InstallOptions) {
     const groups = hooks[event] || [];
     // Only edits and Personal Brain loads start the hook; other tool calls stay free.
     const group: JsonObject = {hooks: [handler]};
+    // Pre-tool: Claude's style gate plus project hardening's guard; Codex only needs the guard.
     if (phase === 'gate') {
       handler.timeout = 5;
-      group.matcher = 'Edit|Write|MultiEdit|NotebookEdit';
+      group.matcher =
+        agent === 'claude' ? 'Edit|Write|MultiEdit|NotebookEdit|Bash' : 'Bash|apply_patch';
+      delete handler.additionalContextLimit;
+    }
+    // Project hardening's done gate; it returns at once in projects without hardening.
+    if (phase === 'done') {
+      handler.timeout = 3660;
+      delete handler.additionalContextLimit;
     }
     if (phase === 'tool') {
       handler.timeout = 5;
@@ -176,6 +183,8 @@ export function opencodePlugin(opts: InstallOptions = {}) {
   return `${OPENCODE_MARKER}
 // Reinstalling Personal Brain hooks overwrites this file; remove it with: personal-brain hooks remove opencode
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 const COMMAND = ${JSON.stringify(command)};
 function hook(phase, input) {
   return new Promise(done => {
@@ -188,8 +197,39 @@ function hook(phase, input) {
     child.stdin.end(JSON.stringify(input));
   });
 }
+// Whether a .personal-brain.json above dir turns hardening on; unreadable settings count as on.
+function hardenedHere(dir) {
+  for (let d = dir; ; d = dirname(d)) {
+    try { return JSON.parse(readFileSync(join(d, ".personal-brain.json"), "utf8"))?.hardening?.enabled === true; }
+    catch (e) { if (e.code !== "ENOENT") return true; }
+    if (dirname(d) === d) return false;
+  }
+}
+function decide(input) {
+  return new Promise(done => {
+    let out = "";
+    const child = spawn(COMMAND[0], [...COMMAND.slice(1), "hook", "opencode", "gate"], { stdio: ["pipe", "pipe", "ignore"] });
+    const timer = setTimeout(() => { child.kill(); done("Project hardening could not check this action in time; report BLOCKED."); }, 10000);
+    child.stdout.on("data", chunk => { out += chunk; });
+    child.on("error", () => { clearTimeout(timer); done(hardenedHere(input.cwd) ? "Personal Brain could not start its project hardening guard, so this action is blocked; report BLOCKED." : ""); });
+    child.on("close", () => { clearTimeout(timer); try { const r = out.trim() ? JSON.parse(out).hookSpecificOutput : null; done(r && r.permissionDecision === "deny" ? r.permissionDecisionReason : ""); } catch { done("Project hardening could not read its guard result; report BLOCKED."); } });
+    child.stdin.end(JSON.stringify(input));
+  });
+}
+function afterTool(input) {
+  return new Promise(done => {
+    let out = "";
+    const child = spawn(COMMAND[0], [...COMMAND.slice(1), "hook", "opencode", "tool"], { stdio: ["pipe", "pipe", "ignore"] });
+    const timer = setTimeout(() => { child.kill(); done(""); }, 10000);
+    child.stdout.on("data", chunk => { out += chunk; });
+    child.on("error", () => { clearTimeout(timer); done(""); });
+    child.on("close", () => { clearTimeout(timer); try { const r = out.trim() ? JSON.parse(out) : {}; done(r.reason || (r.hookSpecificOutput && r.hookSpecificOutput.additionalContext) || ""); } catch { done(""); } });
+    child.stdin.end(JSON.stringify(input));
+  });
+}
 const PersonalBrain = async ({ directory }) => {
   const sessions = new Map();
+  const calls = new Map();
   return {
     config: async config => {
       config.mcp ??= {};
@@ -202,8 +242,19 @@ const PersonalBrain = async ({ directory }) => {
       state.prompt = prompt ? await hook("prompt", { cwd: directory, session_id: input.sessionID, prompt }) : "";
       sessions.set(input.sessionID, state);
     },
-    "tool.execute.after": async input => {
-      if (/brain_(get|prepare)$|^(edit|write|patch)$/.test(input.tool || "")) await hook("tool", { cwd: directory, session_id: input.sessionID, tool_name: input.tool });
+    // Project hardening's guard: a denied tool call throws, with the reason, before it runs.
+    "tool.execute.before": async (input, output) => {
+      const reason = await decide({ cwd: directory, session_id: input.sessionID, tool_name: input.tool, tool_input: output.args || {} });
+      if (reason) throw new Error(reason);
+      if (input.callID) calls.set(input.callID, output.args || {});
+    },
+    // Code pattern rules broken by an edit are appended to the tool result the model reads.
+    "tool.execute.after": async (input, output) => {
+      const args = calls.get(input.callID) || {};
+      calls.delete(input.callID);
+      if (!/brain_(get|prepare)$|^(edit|write|patch)$/.test(input.tool || "")) return;
+      const text = await afterTool({ cwd: directory, session_id: input.sessionID, tool_name: input.tool, tool_input: args });
+      if (text && output && typeof output.output === "string") output.output += "\\n\\n" + text;
     },
     "experimental.chat.system.transform": async (input, output) => {
       const state = input.sessionID && sessions.get(input.sessionID);
@@ -275,7 +326,7 @@ export function manageHookConfig(
   const home = opts.home || homedir();
   const file =
     agent === 'claude'
-      ? opts.claudeFile || join(home, '.claude', 'settings.json')
+      ? opts.claudeFile || join(opts.claudeConfigDir || join(home, '.claude'), 'settings.json')
       : opts.codexFile || join(home, '.codex', 'hooks.json');
   const config = load(file);
   const previous = JSON.stringify(config);

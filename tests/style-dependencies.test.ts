@@ -17,11 +17,16 @@ test('audited links are idempotent, preserve alternatives and resolve starter pr
     const dev = find('starter-implementation'),
       ux = find('starter-ux');
     assert.deepEqual(dev.requiredIds, []);
-    assert.deepEqual(dev.supportingLinks, []);
+    // Service work brings in the logging and performance styles.
+    assert.deepEqual(dev.supportingLinks!.map((l) => db.get(l.recordId)!.keyId).sort(), [
+      'logging-tracing',
+      'performance-scaling',
+    ]);
     assert.deepEqual(ux.requiredIds, []);
     const azure = find('cloud-azure'),
       neutral = find('cloud-architecture');
-    assert.ok(!azure.requiredIds?.includes(neutral.id));
+    // Azure is the provider default layered on the provider-neutral style, never the reverse.
+    assert.ok(azure.requiredIds?.includes(neutral.id));
     assert.ok(!neutral.requiredIds?.includes(azure.id));
     const p = db.saveProject({
       name: 'Starter',

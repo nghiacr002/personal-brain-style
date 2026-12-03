@@ -2,6 +2,11 @@ import {readFileSync, writeFileSync, statSync} from 'node:fs';
 import {dirname, join, isAbsolute, resolve} from 'node:path';
 import {BrainError} from '../core/models.ts';
 
+/** Agents get no styles outside a registered folder: no global fallback. */
+export const UNREGISTERED_NOTICE =
+  'Personal Brain is off here: this folder is not registered with a project (no .personal-brain.json and no PB_PROJECT_ID). ' +
+  'No styles apply. To use Personal Brain, the user links the folder in the app (Projects → project → Link repository).';
+
 function checkFolder(folder: string) {
   if (!isAbsolute(folder)) {
     throw new BrainError('Repository folder must be an absolute path');
@@ -90,8 +95,18 @@ export function resolveProjectScope(
 export function linkRepository(folder: string, projectId: string, replace = false) {
   checkFolder(folder);
   const file = join(folder, '.personal-brain.json');
+  // Re-linking keeps the user's other settings (patterns, hardening).
+  let kept: Record<string, unknown> = {};
+  if (replace) {
+    try {
+      const data = JSON.parse(readFileSync(file, 'utf8'));
+      kept = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+    } catch {
+      kept = {};
+    }
+  }
   try {
-    writeFileSync(file, JSON.stringify({projectId}, null, 2) + '\n', {
+    writeFileSync(file, JSON.stringify({...kept, projectId}, null, 2) + '\n', {
       flag: replace ? 'w' : 'wx',
       mode: 0o600,
     });

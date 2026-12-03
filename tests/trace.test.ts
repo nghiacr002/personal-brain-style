@@ -7,6 +7,7 @@ import {spawn, spawnSync} from 'node:child_process';
 import {BrainDB} from '../src/core/database.ts';
 import {DatabaseSync} from 'node:sqlite';
 import {seed} from '../src/styles/seed.ts';
+import {linkFolder} from './fixtures/link.ts';
 import {createBrainHttpServer} from '../src/server/http.ts';
 
 function fixture() {
@@ -130,8 +131,10 @@ test('real CLI hooks persist only metadata and a private prompt fingerprint', ()
   const f = fixture();
   try {
     seed(f.db);
-    f.db.close();
     const prompt = 'Create architecture diagram CONFIDENTIAL_PROMPT_NOT_TO_STORE';
+    const diagrams = f.db.discover(prompt).filter((m) => m.kind === 'preference');
+    linkFolder(f.db, f.dir, [diagrams[0].id]);
+    f.db.close();
     const run = (agent: 'claude' | 'codex', phase: 'session' | 'prompt', input: unknown) =>
       spawnSync(
         process.execPath,
@@ -183,6 +186,10 @@ test(
     seed(f.db);
     const rec = f.db.list({kind: 'skill', status: 'active'}).find((x) => x.domain === 'diagrams');
     assert.ok(rec);
+    const writing = f.db
+      .list({status: 'active'})
+      .find((x) => x.domain === 'writing' && x.checks.length)!;
+    linkFolder(f.db, f.dir, [rec.id, writing.id]);
     f.db.close();
     const child = spawn(
       process.execPath,

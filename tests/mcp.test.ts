@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {BrainDB} from '../src/core/database.ts';
 import {seed} from '../src/styles/seed.ts';
+import {linkFolder} from './fixtures/link.ts';
 
 const app = resolve('src/cli.ts');
 const runner = resolve('scripts/run.mjs');
@@ -100,6 +101,21 @@ test(
       );
       const list = await call('tools/list');
       assert.ok(list.result.tools.some((t) => t.name === 'brain_discover'));
+      // Unregistered folder: style tools refuse instead of falling back to global styles.
+      const unregistered = await call('tools/call', {
+        name: 'brain_discover',
+        arguments: {task: 'drawio architecture'},
+      });
+      assert.equal(unregistered.result.isError, true);
+      assert.match(unregistered.result.content[0].text, /not registered/);
+      assert.match(
+        (await call('resources/read', {uri: 'brain://style/baseline'})).result.contents[0].text,
+        /not registered/,
+      );
+      const linker = new BrainDB(join(dir, 'brain.sqlite'));
+      const skill = linker.discover('drawio architecture').find((m) => m.kind === 'skill')!;
+      linkFolder(linker, dir, [skill.id]);
+      linker.close();
       const search = await call('tools/call', {
         name: 'brain_discover',
         arguments: {task: 'drawio architecture'},

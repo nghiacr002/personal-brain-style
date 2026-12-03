@@ -7,15 +7,16 @@ import {BrainDB} from '../src/core/database.ts';
 import {resolveInstructions} from '../src/instructions/resolve.ts';
 import {prepareInstructions, checkInstructionSet} from '../src/instructions/instruction-set.ts';
 import {commonStandard} from '../src/styles/development-standards.ts';
-import {seedGlobalStyles} from '../src/styles/global-style-seed.ts';
+import {seedGlobalStyles, installCatalogAdditions} from '../src/styles/global-style-seed.ts';
 import {matchSkill} from '../src/projects/skill-discovery.ts';
 import {callTool} from '../src/agents/mcp.ts';
 import {
   catalogUpgradePreview,
   applyCatalogUpgrade,
   fingerprint,
+  surfaceFingerprint,
 } from '../src/styles/catalog-upgrade.ts';
-import {catalogBaseline} from '../src/styles/catalog-baseline.ts';
+import {catalogBaseline, catalogSurfaceBaseline} from '../src/styles/catalog-baseline.ts';
 import {globalStyleCatalog} from '../src/styles/global-style-catalog.ts';
 
 function fixture() {
@@ -283,6 +284,15 @@ test('PB-09 catalog upgrades preserve personal edits and private copies', () => 
     assert.equal(proposal.eligible, false);
     assert.throws(() => applyCatalogUpgrade(f.db, r.id, proposal.version), /personal edits/);
     assert.equal(f.db.get(r.id)!.content, 'My own workflow');
+    // Replacing is explicit; the edited version stays in history.
+    const replaced = applyCatalogUpgrade(f.db, r.id, proposal.version, true);
+    assert.notEqual(replaced.content, 'My own workflow');
+    assert.equal(replaced.version, proposal.version + 1);
+    assert.ok(
+      f.db
+        .history(r.id)
+        .some((h: {snapshot: {content: string}}) => h.snapshot.content === 'My own workflow'),
+    );
   } finally {
     f.close();
   }
@@ -454,6 +464,129 @@ test('reviews are recorded under the reviewing agent so styles can be compared p
       .map((row) => (row as {agent: string}).agent);
     assert.deepEqual(agents, ['codex', 'unknown']);
     assert.ok('isError' in (await callTool(f.db, 'brain_review', {projectId: p.id, host: 'x'})));
+  } finally {
+    f.close();
+  }
+});
+
+test('an existing library gets the delivery plan template, agent roles links it, and later upgrades still apply', () => {
+  const f = fixture();
+  const all = () => f.db.list({limit: 300});
+  const key = 'agent-roles-claude-lead-codex-worker';
+  try {
+    seedGlobalStyles(f.db);
+    // Simulate a library from before this release: no template, agent roles without the link.
+    const template = all().find((r) => r.keyId === 'doc-delivery-plan')!;
+    let roles = all().find((r) => r.keyId === key)!;
+    roles = f.db.update(
+      roles.id,
+      {content: 'Earlier released wording', supportingLinks: []},
+      roles.version,
+    );
+    f.db.db.prepare('DELETE FROM records WHERE id=?').run(template.id);
+    f.db.db.prepare("DELETE FROM meta WHERE key='global_style_catalog_delivery_plan_v1'").run();
+    assert.equal(installCatalogAdditions(f.db), 1);
+    const added = all().find((r) => r.keyId === 'doc-delivery-plan')!;
+    assert.deepEqual(added.requiredIds, [all().find((r) => r.keyId === 'writing')!.id]);
+    assert.match(added.content, /WORK ITEMS AND IDS/);
+    assert.match(added.content, /Where we are/);
+    catalogBaseline[key].push(fingerprint(roles));
+    try {
+      const first = catalogUpgradePreview(f.db).find((p) => p.id === roles.id)!;
+      assert.equal(first.eligible, true);
+      const upgraded = applyCatalogUpgrade(f.db, roles.id, first.version);
+      // Every released supporting link is restored, mapped from style keys to this library's ids.
+      const byKey = (k: string) => all().find((r) => !r.projectId && r.keyId === k)!.id;
+      assert.deepEqual(
+        upgraded.supportingLinks,
+        globalStyleCatalog
+          .find((r) => r.keyId === key)!
+          .supportingLinks!.map((l) => ({...l, recordId: byKey(l.recordId)})),
+      );
+      assert.ok(upgraded.supportingLinks!.some((l) => l.recordId === added.id));
+      assert.match(
+        upgraded.content,
+        /Tracking status\. The delivery plan is where people see progress/,
+      );
+      // Regression: a style holding its released supporting links stayed blocked as "personal".
+      const again = f.db.update(roles.id, {content: 'Earlier released wording'}, upgraded.version);
+      const second = catalogUpgradePreview(f.db).find((p) => p.id === roles.id)!;
+      assert.equal(second.eligible, true, 'released supporting links do not block an upgrade');
+      assert.equal(second.version, again.version);
+    } finally {
+      catalogBaseline[key].pop();
+    }
+  } finally {
+    f.close();
+  }
+});
+
+test('an upgrade that reverses a link drops the old back-link instead of failing on a cycle', () => {
+  const f = fixture();
+  const style = (key: string) => f.db.list({limit: 300}).find((r) => r.keyId === key)!;
+  try {
+    seedGlobalStyles(f.db);
+    // A library from before the release: doc-html requires writing, writing does not require doc-html.
+    let writing = style('writing');
+    writing = f.db.update(
+      writing.id,
+      {content: 'Earlier wording', requiredIds: [style('quality-control').id]},
+      writing.version,
+    );
+    const html = style('doc-html');
+    f.db.update(html.id, {requiredIds: [writing.id]}, html.version);
+    const upgraded = applyCatalogUpgrade(f.db, writing.id, writing.version, true);
+    assert.ok(upgraded.requiredIds!.includes(html.id));
+    assert.deepEqual(style('doc-html').requiredIds, []);
+  } finally {
+    f.close();
+  }
+});
+test('an edited summary or tags count as personal edits, not release content', () => {
+  // Regression: an approved lesson rewrote a summary and added tags; the update dialog called the
+  // copy "unedited release content" and applying it would have removed them silently.
+  for (const r of globalStyleCatalog) {
+    assert.ok(
+      catalogSurfaceBaseline[r.keyId!]?.includes(surfaceFingerprint(r)),
+      `${r.keyId}: run node scripts/run.mjs scripts/catalog-baseline.mjs`,
+    );
+  }
+  const f = fixture();
+  try {
+    seedGlobalStyles(f.db);
+    const r = f.db.list({limit: 300}).find((r) => r.keyId === 'performance-scaling')!;
+    const edited = f.db.update(
+      r.id,
+      {summary: 'Learned summary', tags: [...r.tags, 'post-deploy verification']},
+      r.version,
+    );
+    const proposal = catalogUpgradePreview(f.db).find((p) => p.id === r.id)!;
+    assert.equal(proposal.eligible, false);
+    assert.match(proposal.before, /post-deploy verification/);
+    assert.match(proposal.before, /Learned summary/);
+    assert.throws(() => applyCatalogUpgrade(f.db, r.id, edited.version), /personal edits/);
+    // The user can still choose to replace their edits; the old version stays in history.
+    applyCatalogUpgrade(f.db, r.id, edited.version, true);
+    assert.equal(f.db.get(r.id)!.summary, r.summary);
+  } finally {
+    f.close();
+  }
+});
+test('a copy still holding the summary and tags it was installed with stays upgradable', () => {
+  const f = fixture();
+  try {
+    seedGlobalStyles(f.db);
+    const r = f.db.list({limit: 300}).find((r) => r.keyId === 'performance-scaling')!;
+    // Simulate a release that changed only the tags after this copy was installed.
+    const release = globalStyleCatalog.find((x) => x.keyId === r.keyId)!;
+    const saved = release.tags;
+    release.tags = [...saved, 'new-release-tag'];
+    try {
+      const proposal = catalogUpgradePreview(f.db).find((p) => p.id === r.id)!;
+      assert.equal(proposal.eligible, true);
+    } finally {
+      release.tags = saved;
+    }
   } finally {
     f.close();
   }

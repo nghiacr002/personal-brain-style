@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {BrainDB, checkInput} from '../core/database.ts';
 import {BrainError, type BrainRecord} from '../core/models.ts';
-import {catalogBaseline, catalogBaselineLinks} from './catalog-baseline.ts';
+import {catalogBaseline, catalogBaselineLinks, catalogSurfaceBaseline} from './catalog-baseline.ts';
 import {globalStyleCatalog} from './global-style-catalog.ts';
 import {validateRequirements} from '../core/requirements.ts';
 
@@ -19,16 +19,30 @@ export const fingerprint = (r: Partial<BrainRecord>) =>
       }),
     )
     .digest('hex');
+/** Title, summary, Use when and tags: how agents find a style. Kept apart from fingerprint so
+ * the released content fingerprints in catalogBaseline stay valid. */
+export const surfaceFingerprint = (r: Partial<BrainRecord>) =>
+  createHash('sha256')
+    .update(JSON.stringify([r.title, r.summary, r.useWhen || '', [...(r.tags || [])].sort()]))
+    .digest('hex');
 export function catalogUpgradePreview(db: BrainDB) {
   const rows = db.list({limit: 300}).filter((r) => !r.projectId);
   return rows.flatMap((current) => {
     const proposed = globalStyleCatalog.find((r) => r.keyId === current.keyId);
     // A release can change only requirements, criteria, title, tags or Use when text; those count too.
     const surface = (r: Partial<BrainRecord>) =>
-      JSON.stringify([fingerprint(r), r.title, r.summary, r.useWhen, [...(r.tags || [])].sort()]);
+      JSON.stringify([fingerprint(r), surfaceFingerprint(r)]);
     if (!proposed || surface(current) === surface(proposed)) {
       return [];
     }
+    // Summary, tags, title and Use when are released when they match a recorded release or the
+    // copy as first installed; otherwise they are personal edits (an approved lesson can add tags).
+    // shortcut: releases before the surface baseline count only through the first installed copy.
+    const surfaceNow = surfaceFingerprint(current);
+    const releasedSurface =
+      surfaceNow === surfaceFingerprint(proposed) ||
+      (catalogSurfaceBaseline[current.keyId!] || []).includes(surfaceNow) ||
+      surfaceNow === surfaceFingerprint(db.history(current.id).at(-1)?.snapshot ?? {});
     const originalLinks = catalogBaselineLinks[current.keyId!] || [];
     const links = JSON.stringify((current.requiredIds || []).map((id) => db.get(id)?.keyId).sort());
     // Links of the first release, or of the current release (later releases added links).
@@ -36,9 +50,14 @@ export function catalogUpgradePreview(db: BrainDB) {
       JSON.stringify([...l].sort()),
     );
     const unchanged =
+      releasedSurface &&
       (catalogBaseline[current.keyId!] || []).includes(fingerprint(current)) &&
       releasedLinks.includes(links) &&
-      !current.supportingLinks?.length &&
+      // Supporting links count as released when they match this release's links, by style key.
+      (!current.supportingLinks?.length ||
+        JSON.stringify(
+          current.supportingLinks.map((l) => ({...l, recordId: db.get(l.recordId)?.keyId})),
+        ) === JSON.stringify(proposed.supportingLinks || [])) &&
       // Catalog skill bindings are release content, not personal edits.
       (!current.skillBindings?.length ||
         JSON.stringify(current.skillBindings) === JSON.stringify(proposed.skillBindings || [])) &&
@@ -55,6 +74,10 @@ export function catalogUpgradePreview(db: BrainDB) {
           : 'Personal or unknown content: preserve and compare manually',
         before: JSON.stringify(
           {
+            title: current.title,
+            summary: current.summary,
+            useWhen: current.useWhen,
+            tags: current.tags,
             content: current.content,
             requiredIds: current.requiredIds,
             externalSkills: current.externalSkills,
@@ -67,6 +90,10 @@ export function catalogUpgradePreview(db: BrainDB) {
         ),
         after: JSON.stringify(
           {
+            title: proposed.title,
+            summary: proposed.summary,
+            useWhen: proposed.useWhen,
+            tags: proposed.tags,
             content: proposed.content,
             requiredKeys: proposed.requiredIds,
             externalSkills: proposed.externalSkills,
@@ -81,10 +108,19 @@ export function catalogUpgradePreview(db: BrainDB) {
     ];
   });
 }
-export function applyCatalogUpgrade(db: BrainDB, id: string, expectedVersion: number) {
+/**
+ * Applies the catalog version of a shared style. A style with personal edits is replaced only when
+ * replaceEdits is set; the replaced version stays in history and can be restored.
+ */
+export function applyCatalogUpgrade(
+  db: BrainDB,
+  id: string,
+  expectedVersion: number,
+  replaceEdits = false,
+) {
   return db.transaction(() => {
     const preview = catalogUpgradePreview(db).find((r) => r.id === id);
-    if (!preview?.eligible || preview.version !== expectedVersion) {
+    if (!preview || (!preview.eligible && !replaceEdits) || preview.version !== expectedVersion) {
       throw new BrainError(
         'Catalog candidate changed or contains personal edits; refresh the preview',
         'CONFLICT',
@@ -102,6 +138,19 @@ export function applyCatalogUpgrade(db: BrainDB, id: string, expectedVersion: nu
       }
       return row.id;
     };
+    // A release can reverse a link (writing now requires doc-html, which no longer requires writing).
+    // Drop the old back-link first when the catalog dropped it, so the update forms no cycle.
+    for (const key of source.requiredIds || []) {
+      const linked = db.get(lookup(key))!;
+      const released = globalStyleCatalog.find((r) => r.keyId === key);
+      if (linked.requiredIds?.includes(id) && !released?.requiredIds?.includes(current.keyId!)) {
+        db.update(
+          linked.id,
+          {...linked, requiredIds: linked.requiredIds.filter((x) => x !== id)},
+          linked.version,
+        );
+      }
+    }
     // Explicit update only: private copies, assignments and deleted records are never replaced.
     return db.update(
       id,

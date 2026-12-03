@@ -292,6 +292,7 @@ svg text { font-family: var(--sans); }
       <div class="rule"><b>Reports before diffs</b><p>Claude reads each report, its test results and the review verdict, and opens the diff only where a finding, a failed check or a high-risk area points.</p></div>
       <div class="rule"><b>What the sandbox can't run</b><p>Hand-offs list checks the sandbox blocks, such as browser tests on local ports. Claude runs them, plus the rendered, keyboard and accessibility checks of the UI.</p></div>
       <div class="rule"><b>Blocked: one retry</b><p>A blocked or timed-out worker gets Claude's decision and one restart. If it's blocked again, Claude takes the task over.</p></div>
+      <div class="rule"><b>One delivery plan shows where we are</b><p>Every project keeps <code>docs/delivery-plan.html</code> from the Delivery plan template: epics, features and tasks with stable IDs, each with a status. Claude alone updates it at every event (Ready, In progress, Blocked, In review, Merged, Verified with evidence) and refreshes "Where we are" at the top. Scope changes raise the plan version and are approved.</p></div>
       <div class="rule"><b>Requirement changes go back</b><p>A new or changed requirement goes back through analysis, design and planning, and built work is re-checked against it.</p></div>
     </div>
   </section>

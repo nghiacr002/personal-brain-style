@@ -79,6 +79,8 @@ const catalogAdditions: Record<string, string[]> = {
   global_style_catalog_agent_roles_v1: ['agent-roles-claude-lead-codex-worker'],
   global_style_catalog_git_v1: ['git'],
   global_style_catalog_performance_v1: ['performance-scaling'],
+  global_style_catalog_delivery_plan_v1: ['doc-delivery-plan'],
+  global_style_catalog_agent_roles_codex_lead_v1: ['agent-roles-codex-lead-claude-worker'],
 };
 
 export function installCatalogAdditions(db: BrainDB): number {
@@ -102,7 +104,12 @@ export function installCatalogAdditions(db: BrainDB): number {
         if (globalId(id) || !db.hasDomain(source.domain) || required.some((r) => !r)) {
           continue;
         }
-        db.create({...source, requiredIds: required as string[]});
+        // Supporting links name catalog keys; keep the ones this library has.
+        const supportingLinks = (source.supportingLinks || []).flatMap((l) => {
+          const linked = globalId(l.recordId);
+          return linked ? [{...l, recordId: linked}] : [];
+        });
+        db.create({...source, requiredIds: required as string[], supportingLinks});
         added++;
       }
       db.db.prepare('INSERT INTO meta(key,value) VALUES(?,?)').run(marker, '1');

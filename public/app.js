@@ -476,10 +476,45 @@ function layout(title, desc, action = '', body = '') {
     main.innerHTML = `<div class="hero"><div><div class="title-with-info"><h1>${esc(title)}</h1>${infoButton(active)}</div><p>${esc(desc)}</p></div>${action}</div>${body}`;
     $('breadcrumb').textContent = title;
 }
+function linkLabel(r) {
+    const required = r.requiredIds?.length || 0;
+    const conditional = r.supportingLinks?.length || 0;
+    if (!required && !conditional) {
+        return 'No links';
+    }
+    return [required ? `${required} required` : '', conditional ? `${conditional} conditional` : '']
+        .filter(Boolean)
+        .join(' · ');
+}
+function usedByText(id) {
+    const n = items.filter((r) => r.id !== id &&
+        (r.requiredIds?.includes(id) || r.supportingLinks?.some((l) => l.recordId === id))).length;
+    return n ? `Used by ${n} style${n === 1 ? '' : 's'} · ` : '';
+}
+const templateBadges = {
+    feature: 'Code template',
+    operation: 'Code template',
+    starter: 'Service starter',
+};
+function templateBadge(r) {
+    if (r.kind !== 'example') {
+        return '';
+    }
+    return `<span class="tag template-kind">${r.scaffold ? templateBadges[r.scaffold.mode] : 'Document template'}</span>`;
+}
+function scaffoldDetails(r) {
+    const s = r.scaffold;
+    if (!s) {
+        return '';
+    }
+    const fits = [...(s.appliesTo?.patterns || []), ...(s.appliesTo?.languages || [])];
+    return `<h4>Code template</h4><p>${esc({ feature: 'New feature folder', operation: 'New operation in a feature (used when the feature has no operation to copy)', starter: 'New service' }[s.mode])}${fits.length ? ' · fits ' + esc(fits.join(', ')) : ''}</p>${s.create ? `<p>Creates the service with <code>${esc(s.create)}</code></p>` : ''}${s.files?.length ? `<ul>${s.files.map((f) => `<li><code>${esc((s.root ? s.root + '/' : '') + f.path)}</code></li>`).join('')}</ul>` : ''}`;
+}
 function styleContract(r) {
-    return ((r.sourceStyleId
-        ? `<p>Private preference · based on global version ${esc(r.sourceVersion ?? 'unknown')} · global identity ${esc(r.sourceStyleId)}</p>`
-        : '') +
+    return (scaffoldDetails(r) +
+        (r.sourceStyleId
+            ? `<p>Private preference · based on global version ${esc(r.sourceVersion ?? 'unknown')} · global identity ${esc(r.sourceStyleId)}</p>`
+            : '') +
         (r.preferences?.length
             ? `<h4>Preference values</h4><ul>${r.preferences.map((p) => `<li>${esc(p.key)}: ${esc(p.value)}</li>`).join('')}</ul>`
             : '') +
@@ -521,14 +556,93 @@ function libraryActionLabel(action) {
     return 'Conflicting key — cannot import';
 }
 function syncLibrarySelection() {
-    const button = document.getElementById('libraryExport');
-    if (button) {
-        button.textContent = `Export selected (${librarySelection.size})`;
-        button.disabled = !librarySelection.size;
+    const bar = document.getElementById('selectionBar');
+    if (bar) {
+        bar.hidden = !librarySelection.size;
+        document.getElementById('selectionCount').textContent = `${librarySelection.size} selected`;
     }
-    document.querySelectorAll('[data-library-select]').forEach((input) => {
+    const boxes = Array.from(document.querySelectorAll('[data-library-select]'));
+    boxes.forEach((input) => {
         input.checked = librarySelection.has(input.dataset.librarySelect);
     });
+    const all = document.getElementById('librarySelectAll');
+    if (all) {
+        const on = boxes.filter((input) => input.checked).length;
+        all.checked = !!boxes.length && on === boxes.length;
+        all.indeterminate = on > 0 && on < boxes.length;
+    }
+}
+function catalogCandidateHtml(c, heading = true, withApply = true) {
+    const text = (json) => {
+        try {
+            const r = JSON.parse(json);
+            return [
+                `Title: ${r.title ?? ''}`,
+                `Summary: ${r.summary ?? ''}`,
+                `Use when: ${r.useWhen ?? ''}`,
+                `Tags: ${[...(r.tags || [])].sort().join(', ')}`,
+                '',
+                String(r.content ?? ''),
+            ].join('\n');
+        }
+        catch {
+            return json;
+        }
+    };
+    const d = lineDiff(text(c.before), text(c.after));
+    const hint = c.eligible
+        ? `A newer catalog version is ready. Your copy (v${c.version}) is unedited release content, so applying it saves a new version for every project that uses it; project-only copies are not changed.`
+        : 'You edited this style, so it is not updated on its own. Replace with catalog version removes the lines marked − (your edits, including lessons you approved); your version stays in history and can be restored. To keep them, copy what you want from the catalog text by editing the style instead.';
+    return `<article class="catalog-candidate">${heading ? `<h3>${esc(c.title)}</h3>` : ''}<p class="hint">${hint}</p><div class="diff-file"><div class="diff-head"><b>Style: yours → catalog</b><span class="diff-stat"><span class="good">+${d.added}</span> <span class="bad">−${d.removed}</span></span></div>${d.html}</div><details><summary>All fields (links, procedures, preferences)</summary><h4>Yours</h4><pre>${esc(c.before)}</pre><h4>Catalog</h4><pre>${esc(c.after)}</pre></details>${withApply ? `<div class="row-actions">${catalogApplyButton(c)}</div>` : ''}</article>`;
+}
+const catalogApplyButton = (c) => c.eligible
+    ? `<button class="button primary small" data-catalog-apply="${esc(c.id)}" data-version="${c.version}">Apply this update</button>`
+    : `<button class="button ghost small" data-catalog-apply="${esc(c.id)}" data-version="${c.version}" data-catalog-replace="${esc(c.title)}">Replace with catalog version</button>`;
+let catalogQueue = [], catalogAt = 0;
+async function loadCatalogReview(at) {
+    catalogQueue = [...(await api('/api/catalog-upgrade'))].sort((x, y) => Number(y.eligible) - Number(x.eligible));
+    catalogAt = at;
+    renderCatalogReview();
+}
+function renderCatalogReview() {
+    const n = catalogQueue.length;
+    catalogAt = Math.max(0, Math.min(catalogAt, n - 1));
+    $('historyEyebrow').textContent = 'LIBRARY UPDATE';
+    $('historyTitle').textContent = 'Review catalog updates';
+    const ready = catalogQueue.filter((c) => c.eligible).length;
+    $('historyContent').innerHTML = n
+        ? `<nav class="review-pager" aria-label="Catalog updates"><button class="button ghost small" data-catalog-step="-1" ${catalogAt === 0 ? 'disabled' : ''}>← Previous</button><span><b>${catalogAt + 1} of ${n}</b> · ${ready} ready to apply, ${n - ready} edited by you</span><span class="review-pager-actions">${catalogApplyButton(catalogQueue[catalogAt])}<button class="button ghost small" data-catalog-step="1" ${catalogAt === n - 1 ? 'disabled' : ''}>Next →</button></span></nav>${catalogCandidateHtml(catalogQueue[catalogAt], true, false)}`
+        : empty('No catalog updates', 'Every style matches the latest catalog or was applied.');
+}
+async function libraryNotices() {
+    const soft = (url) => api(url).catch(() => null);
+    const [catalog, standards] = await Promise.all([
+        soft('/api/catalog-upgrade'),
+        soft('/api/standards-migration'),
+    ]);
+    const box = document.getElementById('libraryNotices');
+    if (!box) {
+        return;
+    }
+    const candidates = Array.isArray(catalog) ? catalog : [], ready = candidates.filter((c) => c.eligible).length, pending = (Array.isArray(standards?.items) ? standards.items : []).filter((i) => i.action === 'create' || i.action === 'update').length || 0;
+    const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+    box.innerHTML = [
+        ready
+            ? `<div class="notice library-notice"><p><b>${plural(ready, 'catalog update')} ready to review.</b> A newer released version of ${ready === 1 ? 'a style' : 'styles'} you have not edited. Nothing changes until you apply it.</p><button class="button small" data-action="catalog-preview">Review updates</button></div>`
+            : '',
+        pending
+            ? `<div class="notice library-notice"><p><b>Development standards can be consolidated.</b> ${plural(pending, 'style')} would move to one common standard with language substyles. Project selections are kept, and it can be undone.</p><button class="button small" data-action="standards-preview">Review consolidation</button></div>`
+            : '',
+    ].join('');
+    for (const c of candidates) {
+        const title = document
+            .querySelector(`[data-edit="${CSS.escape(c.id)}"]`)
+            ?.closest('tr')
+            ?.querySelector('.record-copy strong');
+        if (title && !title.parentElement?.querySelector('.catalog-tag')) {
+            title.insertAdjacentHTML('afterend', `<button class="tag catalog-tag" data-history="${esc(c.id)}" title="See the newer catalog version in this style's version history">${c.eligible ? 'Catalog update ready' : 'Newer catalog version'}</button>`);
+        }
+    }
 }
 async function readLibraryFile(file) {
     libraryImportBundle = null;
@@ -561,7 +675,7 @@ function recordTable(rows) {
         return empty('No records yet', 'Create your first record, or adjust your search.');
     }
     const selectable = active !== 'projects';
-    return `${rows.some((item) => item.skillWarnings?.length) ? `<div class="section-heading">${skillResolutionHelp()}<button class="button ghost small" data-action="skills-rescan">Rescan skills</button></div>` : ''}<div class="table-scroll"><table class="record-table"><thead><tr><th scope="col">Name &amp; details</th><th scope="col">Capability type</th><th scope="col">References</th><th scope="col">Status</th><th scope="col">Templates</th><th scope="col">Version</th><th scope="col">Actions</th></tr></thead><tbody>${rows.map((item) => `<tr><td><div class="record-identity${selectable ? ' is-selectable' : ''}">${selectable ? `<label class="record-select"><input type="checkbox" data-library-select="${esc(item.id)}" aria-label="Select ${esc(item.title)} for export" ${librarySelection.has(item.id) ? 'checked' : ''}/></label>` : ''}<div class="record-copy"><strong>${esc(item.title)}</strong>${item.standardLanguage ? '<p class="standard-inheritance">↳ Inherits Global Development Standard</p>' : ''}${item.compatibility ? '<span class="tag">Compatibility</span>' : ''}${item.alwaysApply ? '<span class="tag" title="Sent to agents at every session start; Claude must load it before editing">Always apply</span>' : ''}<p>${esc(item.summary)}</p>${item.skillWarnings?.length ? `<details class="skill-warning"><summary>${skillIssueLabel(item.skillWarnings)}</summary><ul>${item.skillWarnings.map((w) => `<li>${skillWarningExplanation(w)}</li>`).join('')}</ul></details>` : ''}<details class="table-details"><summary>${item.kind === 'preference' ? 'View style guidelines' : 'View details'}</summary><pre>${esc(item.content)}</pre>${styleContract(item)}${item.requiredIds?.length ? `<p>Required-linked: ${item.requiredIds.map((id) => esc(items.find((r) => r.id === id)?.title || id)).join(', ')}</p>` : ''}</details></div></div></td><td>${esc(domainName(item.domain))}</td><td><button class="button ghost small" data-dependencies="${esc(item.id)}" aria-label="Manage dependencies for ${esc(item.title)}">${item.requiredIds?.length || 0} linked records</button><p class="reference-counts">${(item.externalSkills?.length || 0) + (item.skillBindings?.length || 0)} procedure references · ${item.reviewCriteria?.length || 0} rules · ${item.examples?.length || 0} examples</p></td><td><span class="tag">${esc(item.status)}</span></td><td>${templateTags(item.id)}</td><td>v${item.version}</td><td><div class="row-actions">${item.kind === 'example' ? iconAction('copy', 'Copy template ' + item.title, `data-copy-template="${esc(item.id)}"`) : ''}${iconAction('edit', 'Edit ' + item.title, `data-edit="${esc(item.id)}"`)}${iconAction('history', 'History of ' + item.title, `data-history="${esc(item.id)}"`)}${iconAction('remove', 'Delete ' + item.title, `data-remove-kind="record" data-remove-id="${esc(item.id)}"`)}${item.projectId && active === 'projects' ? `<button class="button ghost small" data-publish="${item.id}">Publish to global</button>` : ''}</div></td></tr>`).join('')}</tbody></table></div>`;
+    return `${rows.some((item) => item.skillWarnings?.length) ? `<div class="section-heading">${skillResolutionHelp()}<button class="button ghost small" data-action="skills-rescan">Rescan skills</button></div>` : ''}<div class="table-scroll"><table class="record-table"><thead><tr><th scope="col">${selectable ? '<div class="record-identity is-selectable"><label class="record-select"><input type="checkbox" id="librarySelectAll" aria-label="Select every style on this page" title="Select every style on this page"/></label><span>Name &amp; details</span></div>' : 'Name &amp; details'}</th><th scope="col">Capability type</th><th scope="col">References</th><th scope="col">Status</th><th scope="col">Presets</th><th scope="col" aria-sort="descending">Last updated</th><th scope="col">Actions</th></tr></thead><tbody>${rows.map((item) => `<tr><td><div class="record-identity${selectable ? ' is-selectable' : ''}">${selectable ? `<label class="record-select"><input type="checkbox" data-library-select="${esc(item.id)}" aria-label="Select ${esc(item.title)} for export" title="Select to export" ${librarySelection.has(item.id) ? 'checked' : ''}/></label>` : ''}<div class="record-copy"><strong>${esc(item.title)}</strong>${item.standardLanguage ? '<p class="standard-inheritance">↳ Inherits Global Development Standard</p>' : ''}${item.compatibility ? '<span class="tag">Compatibility</span>' : ''}${item.alwaysApply ? '<span class="tag" title="Sent to agents at every session start; Claude must load it before editing">Always apply</span>' : ''}${templateBadge(item)}<p>${esc(item.summary)}</p>${item.skillWarnings?.length ? `<details class="skill-warning"><summary>${skillIssueLabel(item.skillWarnings)}</summary><ul>${item.skillWarnings.map((w) => `<li>${skillWarningExplanation(w)}</li>`).join('')}</ul></details>` : ''}<details class="table-details"><summary>${item.kind === 'preference' ? 'View style guidelines' : 'View details'}</summary><pre>${esc(item.content)}</pre>${styleContract(item)}${item.requiredIds?.length ? `<p>Required-linked: ${item.requiredIds.map((id) => esc(items.find((r) => r.id === id)?.title || id)).join(', ')}</p>` : ''}</details></div></div></td><td>${esc(domainName(item.domain))}</td><td><button class="button ghost small" data-dependencies="${esc(item.id)}" aria-label="Manage linked styles for ${esc(item.title)}">${linkLabel(item)}</button><p class="reference-counts">${usedByText(item.id)}${(item.externalSkills?.length || 0) + (item.skillBindings?.length || 0)} procedure references · ${item.reviewCriteria?.length || 0} rules · ${item.examples?.length || 0} examples</p></td><td><span class="tag">${esc(item.status)}</span></td><td>${templateTags(item.id)}</td><td data-label="Last updated" class="nowrap"><time datetime="${esc(item.updatedAt)}" title="${esc(formatTime(item.updatedAt))}">${esc(ago(item.updatedAt))}</time><small class="record-version">v${item.version}</small></td><td><div class="row-actions">${item.kind === 'example' ? iconAction('copy', 'Copy template ' + item.title, `data-copy-template="${esc(item.id)}"`) : ''}${iconAction('edit', 'Edit ' + item.title, `data-edit="${esc(item.id)}"`)}${iconAction('history', 'History of ' + item.title, `data-history="${esc(item.id)}"`)}${iconAction('remove', 'Delete ' + item.title, `data-remove-kind="record" data-remove-id="${esc(item.id)}"`)}${item.projectId && active === 'projects' ? `<button class="button ghost small" data-publish="${item.id}">Publish to global</button>` : ''}</div></td></tr>`).join('')}</tbody></table></div>`;
 }
 let selectedGraphNode = '';
 let graphShowContents = false;
@@ -870,9 +984,6 @@ const graphArrowOffsets = {
     ArrowDown: [0, 20],
 };
 document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') {
-        closeLibraryActions(true);
-    }
     if (event.key === 'Escape' && selectedGraphNode && !event.target.closest('dialog')) {
         event.preventDefault();
         closeGraphDetails();
@@ -1037,11 +1148,12 @@ async function saveDomainName(id) {
 }
 async function overview() {
     const soft = (url) => api(url).catch(() => null);
-    const [health, effect, setup, projects] = await Promise.all([
+    const [health, effect, setup, projects, catalog] = await Promise.all([
         soft('/api/learning'),
         soft('/api/effectiveness'),
         soft('/api/activation'),
         soft('/api/projects'),
+        soft('/api/catalog-upgrade'),
     ]);
     if (active !== 'overview') {
         return;
@@ -1073,9 +1185,17 @@ async function overview() {
     if (repeats) {
         add('bad', `Agents broke ${repeats} approved lesson${repeats === 1 ? '' : 's'} again`, 'See daily work', '#/effectiveness?tab=daily');
     }
-    const failing = (health?.styleChecks || []).filter((c) => c.failed);
-    if (failing.length) {
-        add('warn', `${failing.length} style${failing.length === 1 ? '' : 's'} failed requirements in agent reviews`, 'See style checks', '#/feedback?tab=checks');
+    const updates = (Array.isArray(catalog) ? catalog : []).filter((c) => c.eligible).length;
+    if (updates) {
+        add('warn', `${updates} catalog update${updates === 1 ? '' : 's'} ready for styles you have not edited`, 'Review in library', '#/library');
+    }
+    const openReqs = (health?.styleChecks || []).flatMap((c) => (c.requirements || []).filter((q) => q.open));
+    const waiting = openReqs.filter((q) => q.decision).length;
+    if (waiting) {
+        add('bad', `${waiting} review finding${waiting === 1 ? '' : 's'} waiting on your decision`, 'Decide', '#/feedback?tab=checks');
+    }
+    if (openReqs.length > waiting) {
+        add('warn', `${openReqs.length - waiting} style requirement${openReqs.length - waiting === 1 ? '' : 's'} still failing at their latest agent review`, 'See what is open', '#/feedback?tab=checks');
     }
     const stale = health?.staleExports || [];
     if (stale.length) {
@@ -1130,7 +1250,7 @@ async function overview() {
 function records(kind) {
     items = items.filter((r) => !r.projectId);
     const matches = [...items]
-        .sort((a, b) => Number(b.tags.includes('style-recipe')) - Number(a.tags.includes('style-recipe')))
+        .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
         .filter((r) => r.kind === kind &&
         (showCompatibility || !r.compatibility) &&
         (domain === 'all' || r.domain === domain) &&
@@ -1148,7 +1268,12 @@ function records(kind) {
     };
     const toolbar = `<div class="toolbar library-filters">${kind !== 'tool' ? '<select id="libraryType" class="select" aria-label="Library category">' + ['preference', 'example', 'review'].map((k) => '<option value="' + k + '" ' + (k === kind ? 'selected' : '') + '>' + kindLabel(k) + 's</option>').join('') + '</select>' : ''}<input id="searchBox" aria-label="Search library" class="search" type="search" placeholder="Search ${esc(kindLabel(kind).toLowerCase())}s…" value="${esc(search)}" /><select id="domainFilter" aria-label="Filter by capability type" class="select"><option value="all">All capabilities</option>${domainOptions(domain)}</select></div>`;
     const visible = pageItems(matches);
-    layout(kind === 'tool' ? labels[kind] : 'Library', desc[kind], `<div class="page-actions"><div class="view-toggle" role="group" aria-label="Library view"><button class="button ghost" data-library-mode="table" aria-pressed="${libraryMode === 'table'}">Table</button><button class="button ghost" data-library-mode="map" aria-pressed="${libraryMode === 'map'}">Dependency map</button></div><details class="library-actions"><summary class="button ghost" aria-label="Library actions" title="Library actions">…</summary><div class="library-actions-panel"><button class="button ghost" data-action="library-select-page" ${libraryMode === 'map' ? 'disabled' : ''}>Select visible items</button><button class="button ghost" data-action="library-clear">Clear selection</button><button id="libraryExport" class="button ghost" data-action="library-export" ${librarySelection.size ? '' : 'disabled'}>Export selected (${librarySelection.size})</button><button class="button ghost" data-action="library-import">Import library</button><button class="button ghost" data-action="standards-preview">Review standards consolidation</button><button class="button ghost" data-action="catalog-preview">Review catalog updates</button><button class="button ghost" data-action="library-compatibility">${showCompatibility ? 'Hide' : 'Show'} compatibility records</button></div></details><button class="button primary" data-action="add">＋ New ${esc(kindLabel(kind))}</button></div>`, `${toolbar}<p class="results-count">${matches.length} ${esc(kindLabel(kind).toLowerCase())}${matches.length === 1 ? '' : 's'} · ${domain === 'all' ? 'All capabilities' : esc(domainName(domain))}</p><section class="record-list">${libraryMode === 'map' ? dependencyMap(matches) : recordTable(visible)}</section><div id="recordPagination">${libraryMode === 'map' ? '' : pagination(matches.length)}</div>`);
+    const compatCount = items.filter((r) => r.kind === kind && r.compatibility).length;
+    layout(kind === 'tool' ? labels[kind] : 'Library', desc[kind], `<div class="page-actions"><div class="view-toggle" role="group" aria-label="Library view"><button class="button ghost" data-library-mode="table" aria-pressed="${libraryMode === 'table'}">Table</button><button class="button ghost" data-library-mode="map" aria-pressed="${libraryMode === 'map'}">Dependency map</button></div><button class="button ghost" data-action="library-import" title="Add styles from a library file exported on another machine">Import…</button><button class="button primary" data-action="add">＋ New ${esc(kindLabel(kind))}</button></div>`, `${toolbar}<div id="libraryNotices" class="library-notices"></div><div id="selectionBar" class="selection-bar" hidden><b id="selectionCount"></b><span class="hint">Export saves them, with the styles they link to, as a file you can import elsewhere.</span><button class="button small" data-action="library-export">Export</button><button class="button ghost small" data-action="library-clear">Clear selection</button></div><p class="results-count">${matches.length} ${esc(kindLabel(kind).toLowerCase())}${matches.length === 1 ? '' : 's'} · ${domain === 'all' ? 'All capabilities' : esc(domainName(domain))}${compatCount ? ` · <button class="link-btn" data-action="library-compatibility" title="Older records kept so existing project selections and links keep working">${showCompatibility ? 'Hide' : 'Show'} ${compatCount} compatibility record${compatCount === 1 ? '' : 's'}</button>` : ''}</p><section class="record-list">${libraryMode === 'map' ? dependencyMap(matches) : recordTable(visible)}</section><div id="recordPagination">${libraryMode === 'map' ? '' : pagination(matches.length)}</div>`);
+    syncLibrarySelection();
+    if (kind === 'preference') {
+        void libraryNotices();
+    }
     $('libraryType')?.addEventListener('change', (ev) => {
         active = ev.target.value;
         page = 1;
@@ -1214,8 +1339,392 @@ async function repositoryRequest(projectId, folder, action) {
         }
     }
 }
+const hardeningStatus = {
+    on: '<span class="chip ok">On</span>',
+    off: '<span class="chip">Off</span>',
+    misconfigured: '<span class="chip bad">Needs attention</span>',
+};
+const listText = (v) => (Array.isArray(v) ? v.join('\n') : '');
+const splitLines = (v) => v
+    .split('\n')
+    .map((x) => x.trim())
+    .filter(Boolean);
+function hardeningDiff(o) {
+    const rows = [];
+    for (const section of ['hardening', 'patterns']) {
+        const before = (o.approved?.[section] || {});
+        const after = (o.file?.[section] || {});
+        for (const key of [...new Set([...Object.keys(before), ...Object.keys(after)])]) {
+            const a = JSON.stringify(before[key] ?? null);
+            const b = JSON.stringify(after[key] ?? null);
+            if (a !== b) {
+                rows.push(`<tr><th scope="row"><code>${section}.${esc(key)}</code></th><td><code>${esc(a)}</code></td><td><code>${esc(b)}</code></td></tr>`);
+            }
+        }
+    }
+    return rows.length
+        ? `<div class="table-scroll"><table class="hardening-diff"><caption class="sr-only">Changed settings</caption><thead><tr><th scope="col">Setting</th><th scope="col">Approved</th><th scope="col">In the file now</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`
+        : '<p class="hint">No setting differs; only formatting changed.</p>';
+}
+const lockHint = {
+    on: 'Lock after reviewing the tests. Lock again only when you change them.',
+    off: 'Turn hardening on to lock acceptance tests.',
+    misconfigured: 'Fix or approve the settings first.',
+};
+function hardeningView(o) {
+    const h = (o.file?.hardening || o.hardening || {});
+    const chosen = (o.file?.patterns || {});
+    const pinned = (ref) => (typeof ref === 'string' ? ref.split('@') : ['', '']);
+    const [archKey] = pinned(chosen.architecture);
+    const addonKeys = (chosen.addons || []).map((a) => pinned(a)[0]);
+    const on = h.enabled === true;
+    const disabled = on ? '' : 'disabled';
+    const arch = o.catalog.filter((p) => p.group === 'architecture');
+    const addons = o.catalog.filter((p) => p.group === 'add-on');
+    const approval = o.needsApproval
+        ? `<section class="card panel hardening-alert" role="alert"><div class="spread-row"><h2>Changed outside Personal Brain</h2><span class="chip bad">Not approved</span></div><p>These settings in <code>.personal-brain.json</code> differ from the ones you approved. Agents cannot finish until you approve them or change them back.</p>${hardeningDiff(o)}<div class="row-actions"><button type="button" class="button primary" id="hardeningApprove">Approve these settings</button></div></section>`
+        : '';
+    const reason = o.status === 'misconfigured' && !o.needsApproval
+        ? `<p class="notice" role="alert">${esc(o.reason)}</p>`
+        : '';
+    const lock = o.locks[0];
+    return `<div class="section-heading"><div><div class="spread-row"><h2>Project hardening</h2><div class="row-actions">${hardeningStatus[o.status]}${iconAction('refresh', 'Check again', 'id="hardeningRefresh"')}</div></div><p class="hint">Agents finish only when the done gate passes, and they cannot change locked acceptance tests. Folder: <code>${esc(o.root)}</code>${o.approvedAt ? ` · approved ${esc(new Date(o.approvedAt).toLocaleString())}` : ''}</p></div></div>
+  ${reason}${approval}
+  <div class="hardening-grid">
+    <form class="card panel" id="hardeningSettings">
+      <h2>Settings</h2>
+      <label class="check-row"><input type="checkbox" id="hdEnabled" ${on ? 'checked' : ''}/> Hardening on</label>
+      <div class="field"><label for="hdAcceptance">Acceptance tests folder</label><input id="hdAcceptance" value="${esc(h.acceptanceDir || 'tests/acceptance')}" ${disabled}/></div>
+      <div class="field"><label for="hdChecks">Done gate checks, in order (one command per line)</label><textarea id="hdChecks" class="code-input" rows="4" ${disabled}>${esc(listText(h.checkCommands))}</textarea></div>
+      <div class="field"><label for="hdFull">Final check only (slow checks, one per line)</label><textarea id="hdFull" class="code-input" rows="2" ${disabled}>${esc(listText(h.fullCheckCommands))}</textarea></div>
+      <div class="field"><label for="hdProtected">More protected paths (one per line)</label><textarea id="hdProtected" class="code-input" rows="2" ${disabled}>${esc(listText(h.protectedPaths))}</textarea><p class="hint">Always protected: the acceptance folder, .personal-brain.json, .claude/, .codex/ and .opencode/.</p></div>
+      <div class="field-grid"><label>Hold-out tests folder (outside the project)<input id="hdHoldout" value="${esc(h.holdoutDir || '')}" placeholder="~/holdout/my-app" ${disabled}/></label><label>Hold-out command<input id="hdHoldoutCommand" class="code-input" value="${esc(h.holdoutCommand || '')}" placeholder="npm test -- --rootDir $HOLDOUT_DIR" ${disabled}/></label></div>
+      <div class="field"><label for="hdTimeout">Time limit for all checks (seconds)</label><input id="hdTimeout" type="number" min="10" max="3600" value="${esc(h.timeoutSeconds || 600)}" ${disabled}/></div>
+      <p class="form-error" id="hdSettingsError" role="alert"></p>
+      <div class="row-actions"><button type="submit" class="button primary">Save settings</button></div>
+    </form>
+    <form class="card panel" id="hardeningPatterns">
+      <h2>Code pattern</h2>
+      <p class="hint">${o.rules ? `In force: <b>${esc(o.rules.label)}</b>${o.rules.isDefault ? ' (default)' : ''} · ${o.rules.count} rules, ${o.rules.blocking} block "done"${o.rules.languages.length ? ' · ' + esc(o.rules.languages.join(', ')) : ''}` : `<span class="bad">${esc(o.rulesError)}</span>`}</p>
+      ${o.rules?.disabled.length ? `<p class="hint">Turned off: ${o.rules.disabled.map((d) => `${esc(d.id)} (${esc(d.reason)})`).join('; ')}</p>` : ''}
+      <p class="hint hardening-note">Overrides and turned-off rules are edited in <code>.personal-brain.json</code>, then approved here.</p>
+      <div class="field"><label for="hdArchitecture">Architecture (one)</label><select id="hdArchitecture" class="select"><option value="">Default — Modular feature slices</option>${arch.map((p) => `<option value="${esc(p.key)}" ${p.key === archKey ? 'selected' : ''}>${esc(p.title.replace(/^Code pattern — /, ''))} · v${p.version}</option>`).join('')}</select><p class="hint" id="hdArchitectureHint"></p></div>
+      <fieldset class="field hardening-addons"><legend>Add-ons</legend>${addons.length
+        ? addons
+            .map((p) => `<label class="check-row"><input type="checkbox" value="${esc(p.key)}" ${addonKeys.includes(p.key) ? 'checked' : ''}/> <span><b>${esc(p.title.replace(/^Code pattern — /, ''))}</b> · v${p.version}<br><span class="hint">${esc(p.summary)}</span></span></label>`)
+            .join('')
+        : '<p class="hint">No add-on patterns yet.</p>'}</fieldset>
+      <div class="field"><label for="hdReference">Reference feature agents copy (optional)</label><input id="hdReference" value="${esc(chosen.referenceSlice || '')}" placeholder="src/features/orders/"/></div>
+      <p class="form-error" id="hdPatternsError" role="alert"></p>
+      <div class="row-actions"><button type="submit" class="button primary">Save pattern</button></div>
+    </form>
+    <section class="card panel">
+      <h2>Acceptance tests lock</h2>
+      <p>${lock ? `<b>${lock.fileCount} ${lock.fileCount === 1 ? 'file' : 'files'}</b> in <code>${esc(lock.acceptanceDir)}</code>, locked ${esc(new Date(lock.createdAt).toLocaleString())}.` : 'Not locked yet. Agents cannot finish until you lock the acceptance tests.'}</p>
+      ${o.locks.length > 1
+        ? `<details><summary class="hint">Earlier locks (${o.locks.length - 1})</summary><ul>${o.locks
+            .slice(1)
+            .map((l) => `<li class="hint">${l.fileCount} files · ${esc(new Date(l.createdAt).toLocaleString())}</li>`)
+            .join('')}</ul></details>`
+        : ''}
+      <p class="hint">${lockHint[o.status]}</p>
+      <div class="row-actions"><button type="button" class="button ghost" id="hardeningLock" ${o.status === 'on' ? '' : 'disabled'}>${lock ? 'Lock again' : 'Lock acceptance tests'}</button></div>
+    </section>
+    <section class="card panel">
+      <h2>Final check</h2>
+      <p class="hint">Runs the done gate, the final-check commands and the hold-out tests. The result is saved to Agent activity. Hold-out output is never shown.</p>
+      ${o.lastGate
+        ? `<p class="hint">Last done gate, ${esc(new Date(o.lastGate.at).toLocaleString())}${o.lastGate.checkout && o.lastGate.checkout !== o.root ? ` in <code>${esc(o.lastGate.checkout)}</code>` : ''}: ${o.lastGate.status === 'pass'
+            ? '<span class="chip ok">Passed</span>'
+            : `<span class="chip bad">Failed</span></p><pre class="code-output">${esc(o.lastGate.reason || '')}</pre><p class="hint">An agent that stops with a failed gate is never accepted; run the final check after it is fixed.`}</p>`
+        : ''}
+      <div class="row-actions"><button type="button" class="button ghost" id="hardeningVerify" ${o.status === 'off' ? 'disabled' : ''}>Run final check</button></div>
+      <div id="hardeningResult" aria-live="polite"></div>
+    </section>
+    <section class="card panel" id="templatesCard">
+      <h2>Code templates</h2>
+      <p class="hint">Agents call brain_scaffold before creating a feature or adding an operation. A new operation copies the feature's closest existing one; these templates cover new features and first operations.</p>
+      <div id="templatesList" aria-live="polite"><p class="hint">Loading templates…</p></div>
+      <form id="templateSave" class="template-save">
+        <h3>Save a feature as a template</h3>
+        <div class="field"><label for="tplFolder">Feature folder</label><input id="tplFolder" required placeholder="src/features/orders" /></div>
+        <div class="field"><label for="tplKey">Template key</label><input id="tplKey" required pattern="[a-z][a-z0-9-]{1,59}" placeholder="orders-feature" /></div>
+        <p class="form-error" id="tplError" role="alert"></p>
+        <div class="row-actions"><button type="submit" class="button primary">Save as template</button></div>
+      </form>
+    </section>
+  </div>`;
+}
+const templateRow = (t) => `<li><b>${esc(t.title.replace(/^Code template — /, ''))}</b> <span class="tag">${esc(t.mode)}</span> <span class="hint">v${t.version} · ${t.files.length} files · ${esc(t.key)}</span><br><span class="hint">${esc(t.summary)}</span></li>`;
+async function renderTemplates(projectId) {
+    const list = $('templatesList');
+    try {
+        const o = await api(`/api/projects/${projectId}/scaffolds`);
+        const fit = o.templates.filter((t) => t.fits);
+        const other = o.templates.filter((t) => !t.fits);
+        list.innerHTML = `<p class="hint">For ${esc(o.pattern || 'an unresolved pattern')}${o.languages.length ? ' · ' + esc(o.languages.join(', ')) : ''}</p>${fit.length ? `<ul class="template-list">${fit.map(templateRow).join('')}</ul>` : '<p>No template fits this project yet. Save one of its features below.</p>'}${other.length ? `<details><summary class="hint">Other templates (${other.length})</summary><ul class="template-list">${other.map(templateRow).join('')}</ul></details>` : ''}`;
+    }
+    catch (e) {
+        list.innerHTML = `<p class="bad" role="alert">${esc(e instanceof Error ? e.message : String(e))}</p>`;
+    }
+}
+async function openServiceDialog() {
+    let dialog = document.getElementById('serviceDialog');
+    if (!dialog) {
+        dialog = document.createElement('dialog');
+        dialog.id = 'serviceDialog';
+        dialog.className = 'dialog narrow';
+        dialog.setAttribute('aria-labelledby', 'serviceTitle');
+        document.body.append(dialog);
+    }
+    let list;
+    try {
+        list = await api('/api/starters');
+    }
+    catch (e) {
+        toast(e instanceof Error ? e.message : String(e));
+        return;
+    }
+    dialog.innerHTML = `<div class="modal-head"><h2 id="serviceTitle">New service</h2><button type="button" class="close" id="serviceClose" aria-label="Close new service" title="Close new service">×</button></div>
+  ${list.length
+        ? `<form id="serviceForm"><p class="hint">Creates the repository with the stack's own generator, then a Personal Brain project with its styles, link, code pattern and hardening.</p>
+    <div class="field"><label for="serviceStarter">Starter</label><select id="serviceStarter" class="select">${list.map((x) => `<option value="${esc(x.key)}">${esc(x.title.replace(/^Service starter — /, ''))}</option>`).join('')}</select><p class="hint" id="serviceSummary"></p></div>
+    <div class="field"><label for="serviceName">Service name</label><input id="serviceName" required maxlength="60" placeholder="Payments API" /></div>
+    <div class="field"><label for="serviceParent">Create it in (full path)</label><input id="serviceParent" required placeholder="~/code" /></div>
+    <div class="field"><label for="serviceFeature">First feature (optional)</label><input id="serviceFeature" maxlength="60" placeholder="payments" /></div>
+    <p class="form-error" id="serviceError" role="alert"></p>
+    <div class="row-actions"><button type="submit" class="button primary" id="serviceCreate">Create service</button></div>
+    <div id="servicePreview" class="service-preview" aria-live="polite"></div></form>`
+        : '<p>No service starters in your library.</p>'}`;
+    const close = () => dialog.close();
+    $('serviceClose').addEventListener('click', close);
+    dialog.showModal();
+    if (!list.length) {
+        return;
+    }
+    const value = (id) => $(id).value.trim();
+    const summary = () => {
+        const x = list.find((y) => y.key === value('serviceStarter'));
+        $('serviceSummary').textContent = x ? x.summary : '';
+        $('serviceFeature').disabled = !x?.firstFeature;
+    };
+    summary();
+    let timer;
+    const preview = () => {
+        clearTimeout(timer);
+        timer = setTimeout(async () => {
+            if (!value('serviceName') || !value('serviceParent')) {
+                $('servicePreview').innerHTML = '';
+                return;
+            }
+            try {
+                const p = await api('/api/starters/preview', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        starter: value('serviceStarter'),
+                        name: value('serviceName'),
+                        parent: value('serviceParent'),
+                    }),
+                });
+                $('servicePreview').innerHTML =
+                    `<p><b>Will create</b> <code>${esc(p.dir)}</code></p><ol>${p.steps.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>`;
+            }
+            catch (e) {
+                $('servicePreview').innerHTML =
+                    `<p class="hint">${esc(e instanceof Error ? e.message : String(e))}</p>`;
+            }
+        }, 300);
+    };
+    $('serviceStarter').addEventListener('change', () => {
+        summary();
+        preview();
+    });
+    for (const id of ['serviceName', 'serviceParent']) {
+        $(id).addEventListener('input', preview);
+    }
+    $('serviceForm').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const button = $('serviceCreate');
+        button.disabled = true;
+        button.textContent = 'Creating… this can take a few minutes';
+        $('serviceError').textContent = '';
+        try {
+            const r = await api('/api/starters/run', {
+                method: 'POST',
+                body: JSON.stringify({
+                    starter: value('serviceStarter'),
+                    name: value('serviceName'),
+                    parent: value('serviceParent'),
+                    feature: $('serviceFeature').disabled
+                        ? ''
+                        : value('serviceFeature'),
+                }),
+            });
+            close();
+            toast(`Created ${r.dir}`);
+            location.hash = `#/projects/${encodeURIComponent(r.projectId)}?tab=hardening`;
+        }
+        catch (e) {
+            $('serviceError').textContent = e instanceof Error ? e.message : String(e);
+        }
+        finally {
+            button.disabled = false;
+            button.textContent = 'Create service';
+        }
+    });
+}
+async function renderHardening(projectId) {
+    const panel = $('hardeningPanel');
+    let o;
+    try {
+        o = await api(`/api/projects/${projectId}/hardening`);
+    }
+    catch (e) {
+        panel.innerHTML = `<div class="selection-empty"><h2>Project hardening is unavailable</h2><p role="alert">${esc(e instanceof Error ? e.message : String(e))}</p><div class="row-actions"><a class="button ghost small" href="#/projects/${encodeURIComponent(projectId)}?tab=setup">Repository setup</a></div></div>`;
+        return;
+    }
+    panel.innerHTML = hardeningView(o);
+    void renderTemplates(projectId);
+    $('templateSave').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        try {
+            $('tplError').textContent = '';
+            const saved = await api(`/api/projects/${projectId}/scaffolds/save`, {
+                method: 'POST',
+                body: JSON.stringify({
+                    folder: $('tplFolder').value.trim(),
+                    key: $('tplKey').value.trim(),
+                }),
+            });
+            toast(`Saved ${saved.key} v${saved.version} with ${saved.files} files.`);
+            await renderTemplates(projectId);
+        }
+        catch (e) {
+            $('tplError').textContent = e instanceof Error ? e.message : String(e);
+        }
+    });
+    const send = (path, method, payload) => api(`/api/projects/${projectId}/hardening${path}`, {
+        method,
+        ...(payload ? { body: JSON.stringify(payload) } : {}),
+    });
+    const archHint = () => {
+        const key = $('hdArchitecture').value || 'modular-feature-slices';
+        const p = o.catalog.find((x) => x.key === key);
+        $('hdArchitectureHint').textContent = p ? p.useWhen : '';
+    };
+    archHint();
+    $('hdArchitecture').addEventListener('change', archHint);
+    $('hardeningRefresh').addEventListener('click', () => void renderHardening(projectId));
+    $('hdEnabled').addEventListener('change', () => {
+        const on = $('hdEnabled').checked;
+        $('hardeningSettings')
+            .querySelectorAll('input:not(#hdEnabled), textarea')
+            .forEach((el) => (el.disabled = !on));
+    });
+    $('hardeningApprove')?.addEventListener('click', async () => {
+        try {
+            await send('/approve', 'POST', { fingerprint: o.fileFingerprint });
+            toast('Settings approved.');
+            await renderHardening(projectId);
+        }
+        catch (e) {
+            toast(e instanceof Error ? e.message : String(e));
+        }
+    });
+    $('hardeningSettings').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const value = (id) => $(id).value.trim();
+        const holdout = value('hdHoldout');
+        const hardening = {
+            enabled: $('hdEnabled').checked,
+            acceptanceDir: value('hdAcceptance') || 'tests/acceptance',
+            checkCommands: splitLines(value('hdChecks')),
+            fullCheckCommands: splitLines(value('hdFull')),
+            protectedPaths: splitLines(value('hdProtected')),
+            holdoutDir: holdout || null,
+            ...(holdout ? { holdoutCommand: value('hdHoldoutCommand') } : {}),
+            timeoutSeconds: Number(value('hdTimeout')) || 600,
+        };
+        try {
+            $('hdSettingsError').textContent = '';
+            await send('', 'PUT', { hardening });
+            toast(hardening.enabled ? 'Hardening settings saved and approved.' : 'Hardening turned off.');
+            await renderHardening(projectId);
+        }
+        catch (e) {
+            $('hdSettingsError').textContent = e instanceof Error ? e.message : String(e);
+        }
+    });
+    $('hardeningPatterns').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const current = (o.file?.patterns || {});
+        const keep = (key) => {
+            const old = [current.architecture, ...(current.addons || [])].find((ref) => typeof ref === 'string' && ref.startsWith(key + '@'));
+            return old || `${key}@${o.catalog.find((p) => p.key === key).version}`;
+        };
+        const architecture = $('hdArchitecture').value;
+        const chosen = Array.from($('hardeningPatterns').querySelectorAll('.hardening-addons input:checked'), (x) => x.value);
+        const reference = $('hdReference').value.trim();
+        const rest = Object.fromEntries(Object.entries(current).filter(([k]) => ['override', 'disable'].includes(k)));
+        const patterns = !architecture && !chosen.length && !reference && !Object.keys(rest).length
+            ? null
+            : {
+                architecture: keep(architecture || 'modular-feature-slices'),
+                ...(chosen.length ? { addons: chosen.map(keep) } : {}),
+                ...rest,
+                ...(reference ? { referenceSlice: reference } : {}),
+            };
+        try {
+            $('hdPatternsError').textContent = '';
+            await send('/patterns', 'PUT', { patterns });
+            toast('Code pattern saved and approved.');
+            await renderHardening(projectId);
+        }
+        catch (e) {
+            $('hdPatternsError').textContent = e instanceof Error ? e.message : String(e);
+        }
+    });
+    $('hardeningLock').addEventListener('click', async () => {
+        if (!confirm('Lock every file in the acceptance tests folder as reviewed? Agents will not be able to change them.')) {
+            return;
+        }
+        try {
+            await send('/lock', 'POST');
+            toast('Acceptance tests locked.');
+            await renderHardening(projectId);
+        }
+        catch (e) {
+            toast(e instanceof Error ? e.message : String(e));
+        }
+    });
+    $('hardeningVerify').addEventListener('click', async () => {
+        const button = $('hardeningVerify');
+        button.disabled = true;
+        $('hardeningResult').innerHTML = '<p class="hint">Running checks…</p>';
+        try {
+            const r = await api(`/api/projects/${projectId}/hardening/verify`, {
+                method: 'POST',
+            });
+            $('hardeningResult').innerHTML = `<p><b class="${r.status === 'pass' ? 'good' : 'bad'}">${r.status === 'pass'
+                ? 'All checks passed.'
+                : r.steps
+                    .filter((x) => x.status !== 'pass')
+                    .map((x) => (x.status === 'fail' ? 'FAILED: ' : 'NOT VERIFIED: ') +
+                    esc(x.label.toLowerCase()))
+                    .join('<br>')}</b></p><ul class="hardening-steps">${r.steps.map((x) => `<li><span class="chip ${x.status === 'pass' ? 'ok' : 'bad'}">${{ pass: 'Pass', fail: 'Fail', not_verified: 'Not verified' }[x.status] || x.status}</span> ${esc(x.label)}${x.status === 'pass' ? '' : `<pre class="code-output">${esc(x.note)}</pre>`}</li>`).join('')}</ul>`;
+        }
+        catch (e) {
+            $('hardeningResult').innerHTML =
+                `<p class="bad" role="alert">${esc(e instanceof Error ? e.message : String(e))}</p>`;
+        }
+        finally {
+            button.disabled = false;
+        }
+    });
+}
 function iconAction(icon, label, attribute) {
     const paths = {
+        refresh: '<path d="M20 11a8 8 0 1 0-2 6 M20 4v7h-7"/>',
         open: '<path d="M4 12h16 m-6-6 6 6-6 6"/>',
         edit: '<path d="m16 3 5 5-12 12H4v-5L16 3Z M14 5l5 5"/>',
         history: '<path d="M3 11a9 9 0 1 1 2 7 M3 4v7h7 M12 7v5l3 2"/>',
@@ -1436,9 +1945,10 @@ async function projectScreen() {
             ['map', 'Dependency map'],
             ['gaps', 'Gaps'],
             ['activity', 'Agent activity'],
+            ['hardening', 'Hardening & templates'],
             ['setup', 'Repository setup'],
         ]
-            .map(([key, title]) => `<a href="#/projects/${encodeURIComponent(selectedProject.id)}${key === 'styles' ? '' : '?tab=' + key}" ${projectTab === key || (key === 'styles' && projectTab === 'personal') ? 'aria-current="page"' : ''}>${title}</a>`)
+            .map(([key, title]) => `<a href="#/projects/${encodeURIComponent(selectedProject.id)}${key === 'styles' ? '' : '?tab=' + key}" ${projectTab === key || (key === 'styles' && (projectTab === 'personal' || projectTab === 'lessons')) ? 'aria-current="page"' : ''}>${title}</a>`)
             .join('')}</nav>`;
         const status = `<div class="project-status-strip"><span><strong>${selectedProject.assignments.length}</strong> selected</span><span><strong>${scopeError ? '—' : resolved.filter((r) => r.source === 'Required dependency').length}</strong> required dependencies</span><span>${activityError ? 'Activity unavailable' : `<strong>${activity?.active ?? 0}</strong> recently active · <strong>${activity?.linked ?? 0}</strong> linked conversations`}</span></div>`;
         const availableStyles = [
@@ -1448,22 +1958,26 @@ async function projectScreen() {
                 !resolved.some((selected) => selected.id === r.id))
                 .map((r) => ({ ...r, source: 'Not selected' })),
         ];
-        const styleRows = projectTab === 'personal'
-            ? availableStyles.filter((r) => r.projectId === selectedProject.id)
-            : availableStyles;
+        const lessonType = (r) => r.projectId ? ['pitfall', 'term'].find((t) => r.tags.includes(t)) : undefined;
+        const lessons = availableStyles.filter((r) => lessonType(r));
+        const rowsByTab = {
+            personal: availableStyles.filter((r) => r.projectId === selectedProject.id),
+            lessons,
+        };
+        const styleRows = rowsByTab[projectTab] || availableStyles;
         const styles = `${projectTab === 'styles' ? newStylesNotice(selectedProject) : ''}<div class="section-heading"><div><h2>Project styles</h2><p class="hint">Selected styles, dependencies and private records in one place. Private records marked Not selected are not applied.</p></div><button class="button ghost small" data-action="private-style">New personalized style</button></div>
-      <div class="page-actions style-scope-toolbar" aria-label="Style scope"><a class="button ghost small" href="#/projects/${encodeURIComponent(selectedProject.id)}" ${projectTab === 'styles' ? 'aria-current="page"' : ''}>All styles (${availableStyles.length})</a><a class="button ghost small" href="#/projects/${encodeURIComponent(selectedProject.id)}?tab=personal" ${projectTab === 'personal' ? 'aria-current="page"' : ''}>Private to this project (${availableStyles.filter((r) => r.projectId === selectedProject.id).length})</a></div>
+      <div class="page-actions style-scope-toolbar" aria-label="Style scope"><a class="button ghost small" href="#/projects/${encodeURIComponent(selectedProject.id)}" ${projectTab === 'styles' ? 'aria-current="page"' : ''}>All styles (${availableStyles.length})</a><a class="button ghost small" href="#/projects/${encodeURIComponent(selectedProject.id)}?tab=personal" ${projectTab === 'personal' ? 'aria-current="page"' : ''}>Private to this project (${availableStyles.filter((r) => r.projectId === selectedProject.id).length})</a><a class="button ghost small" href="#/projects/${encodeURIComponent(selectedProject.id)}?tab=lessons" ${projectTab === 'lessons' ? 'aria-current="page"' : ''}>Mistakes &amp; glossary (${lessons.length})</a></div>
       ${scopeError ? `<p role="alert">${esc(scopeError)} <button class="button ghost small" data-action="project-edit">Review selections</button></p>` : ''}
       ${styleRows.length
             ? `<div class="table-scroll"><table class="record-table project-styles-table"><thead><tr><th scope="col">Style</th><th scope="col">Capability / type</th><th scope="col">Source</th><th scope="col">Actions</th></tr></thead><tbody>${pageItems(styleRows)
-                .map((r) => `<tr><td><strong>${esc(r.title)}</strong>${skillIssues.some((issue) => issue.recordId === r.id) ? `<p role="status"><button class="button ghost small" data-skill-issues="${esc(r.id)}">${skillIssueLabel(skillIssues.filter((issue) => issue.recordId === r.id).map((issue) => issue.reference))}</button></p>` : ''}<details class="table-details"><summary>View style guidelines</summary><pre>${esc(r.content)}</pre>${styleContract(r)}</details></td><td>${esc(domainName(r.domain))}<p>${esc(kindLabel(r.kind))}</p></td><td><span class="tag">${esc(r.projectId ? 'Project-only' : 'Shared')}</span><p>${esc(r.source)} · ${esc(r.status)}</p></td><td>${projectStyleActions(r)}</td></tr>`)
+                .map((r) => `<tr><td><strong>${esc(r.title)}</strong>${skillIssues.some((issue) => issue.recordId === r.id) ? `<p role="status"><button class="button ghost small" data-skill-issues="${esc(r.id)}">${skillIssueLabel(skillIssues.filter((issue) => issue.recordId === r.id).map((issue) => issue.reference))}</button></p>` : ''}<details class="table-details"><summary>View style guidelines</summary><pre>${esc(r.content)}</pre>${styleContract(r)}</details></td><td>${esc(domainName(r.domain))}<p>${esc(kindLabel(r.kind))}</p></td><td><span class="tag">${esc(r.projectId ? 'Project-only' : 'Shared')}</span>${lessonType(r) ? ` <span class="tag">${lessonLabel[lessonType(r)]}</span>` : ''}<p>${esc(r.source)} · ${esc(r.status)}</p></td><td>${projectStyleActions(r)}</td></tr>`)
                 .join('')}</tbody></table></div>${pagination(styleRows.length)}`
-            : `<div class="selection-empty"><h2>${projectTab === 'personal' ? 'No project-only styles yet' : 'No styles selected'}</h2><p>Select shared styles in Configure project, or create a personalized style. Editing a shared selection creates a private copy.</p><div class="row-actions"><button class="button ghost small" data-action="project-edit">Configure project</button><button class="button ghost small" data-action="private-style">New personalized style</button></div></div>`}`;
+            : `<div class="selection-empty"><h2>${{ lessons: 'No mistakes or glossary terms yet', personal: 'No project-only styles yet' }[projectTab] || 'No styles selected'}</h2><p>${projectTab === 'lessons' ? 'Agents add these when you correct a mistake or explain a project term. Every agent sees them at session start.' : 'Select shared styles in Configure project, or create a personalized style. Editing a shared selection creates a private copy.'}</p><div class="row-actions"><button class="button ghost small" data-action="project-edit">Configure project</button><button class="button ghost small" data-action="private-style">New personalized style</button></div></div>`}`;
         let content;
         if (projectTab === 'map') {
             content = scopeError ? `<p role="alert">${esc(scopeError)}</p>` : dependencyMap(resolved);
         }
-        else if (projectTab === 'personal' || projectTab === 'styles') {
+        else if (projectTab === 'personal' || projectTab === 'lessons' || projectTab === 'styles') {
             content = styles;
         }
         else if (projectTab === 'gaps') {
@@ -1472,12 +1986,19 @@ async function projectScreen() {
         else if (projectTab === 'activity') {
             content = projectActivityPanel(activity, activityError);
         }
+        else if (projectTab === 'hardening') {
+            content = `<div id="hardeningPanel" aria-live="polite"><p class="hint">Loading project hardening…</p></div>`;
+        }
         else {
             content = `<div class="project-scope"><div class="project-id"><span class="chip">Project ID</span><code>${esc(selectedProject.id)}</code></div>${projectAgentGuide(selectedProject.id)}</div>`;
         }
         layout(selectedProject.name, selectedProject.description && selectedProject.description !== selectedProject.name
             ? selectedProject.description
             : "Manage this project's working styles and agent connections.", `<div class="page-actions"><button class="button primary" data-action="project-edit">Configure project</button><details class="page-overflow"><summary class="button ghost">More</summary><div><button class="button ghost small" data-clone-project="${esc(selectedProject.id)}">Clone project</button><button class="button ghost small" data-remove-kind="reset" data-remove-id="${esc(selectedProject.id)}">Reset styles</button><button class="button ghost small" data-remove-kind="project" data-remove-id="${esc(selectedProject.id)}">Delete project</button></div></details></div>`, status + tabs + content);
+        if (projectTab === 'hardening') {
+            await renderHardening(selectedProject.id);
+            return;
+        }
         if (projectTab === 'gaps') {
             const project = selectedProject;
             const scan = async () => {
@@ -1522,7 +2043,7 @@ async function projectScreen() {
     const projects = await api('/api/projects');
     const matches = () => projects.filter((p) => [p.name, p.description].join(' ').toLowerCase().includes(search.toLowerCase()));
     const found = matches();
-    layout('Projects', 'Choose a project to manage its styles and agent connections.', '<div class="page-actions"><button class="button ghost" data-action="templates-open">Templates</button><button class="button primary" data-action="project-new">＋ New Project</button></div>', projects.length
+    layout('Projects', 'Choose a project to manage its styles and agent connections.', '<div class="page-actions"><button class="button ghost" data-action="templates-open">Presets</button><button class="button ghost" data-action="service-new">New service</button><button class="button primary" data-action="project-new">＋ New Project</button></div>', projects.length
         ? `<div class="toolbar project-list-toolbar"><input id="projectSearch" class="search" type="search" aria-label="Search projects" placeholder="Search projects…" value="${esc(search)}" /><span id="projectCount" class="hint" aria-live="polite">${found.length} of ${projects.length} projects</span></div><div id="projectList">${projectListTable(found)}</div><div id="projectPagination">${pagination(found.length)}</div><p class="hint project-activity-note">Recently active: a call received in the last 15 minutes.</p>`
         : empty('Create your first project', 'Select reusable styles from your library, then link a repository to load them automatically.'));
     $('projectSearch')?.addEventListener('input', () => {
@@ -1561,24 +2082,27 @@ function templateTags(id) {
 const styleSlot = (r) => r.kind +
     ':' +
     r.domain +
-    (domainRegistry().find((d) => d.id === r.domain)?.combinable ? ':' + r.id : '');
+    (domainRegistry().find((d) => d.id === r.domain)?.combinable ||
+        ['pitfall', 'term'].some((t) => r.tags.includes(t))
+        ? ':' + r.id
+        : '');
 function templatesList() {
     $('templatesBody').innerHTML =
-        `<div class="section-heading"><p class="hint">A template is a named set of shared styles. Choose one when you create a project to preselect its styles. Starter is preselected and can't be deleted.</p><button type="button" class="button primary small" data-action="template-new">＋ New template</button></div><div class="table-scroll"><table class="record-table"><thead><tr><th scope="col">Template</th><th scope="col">Styles</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody>${templates()
-            .map((t) => `<tr><td><strong>${esc(t.name)}</strong>${t.builtIn ? ' <span class="tag">Preselected</span>' : ''}</td><td>${t.styleIds.length}</td><td><div class="row-actions">${iconAction('edit', 'Edit template ' + t.name, `data-template-edit="${esc(t.id)}"`)}${t.builtIn ? '' : iconAction('remove', 'Delete template ' + t.name, `data-template-delete="${esc(t.id)}"`)}</div></td></tr>`)
+        `<div class="section-heading"><p class="hint">A preset is a named set of shared styles. Choose one when you create a project to preselect its styles. Starter is preselected and can't be deleted.</p><button type="button" class="button primary small" data-action="template-new">＋ New preset</button></div><div class="table-scroll"><table class="record-table"><thead><tr><th scope="col">Preset</th><th scope="col">Styles</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody>${templates()
+            .map((t) => `<tr><td><strong>${esc(t.name)}</strong>${t.builtIn ? ' <span class="tag">Preselected</span>' : ''}</td><td>${t.styleIds.length}</td><td><div class="row-actions">${iconAction('edit', 'Edit preset ' + t.name, `data-template-edit="${esc(t.id)}"`)}${t.builtIn ? '' : iconAction('remove', 'Delete preset ' + t.name, `data-template-delete="${esc(t.id)}"`)}</div></td></tr>`)
             .join('')}</tbody></table></div>`;
 }
 function templateEdit(t) {
     const eligible = items.filter((r) => !r.projectId && r.status === 'active' && (r.kind === 'preference' || r.kind === 'skill'));
     const chosen = new Set(t?.styleIds || []);
     $('templatesBody').innerHTML =
-        `<form id="templateForm"><div class="field"><label for="templateName">Template name</label><input id="templateName" required maxlength="80" value="${esc(t?.name || '')}" placeholder="e.g. Backend service" /></div>${t
+        `<form id="templateForm"><div class="field"><label for="templateName">Preset name</label><input id="templateName" required maxlength="80" value="${esc(t?.name || '')}" placeholder="e.g. Backend service" /></div>${t
             ? ''
             : `<div class="field"><label for="templateFrom">Start from</label><select id="templateFrom"><option value="">No styles</option>${templates()
                 .map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`)
                 .join('')}</select></div>`}<div class="field"><label for="templateSearch">Styles</label><input id="templateSearch" type="search" placeholder="Search styles…" /><div class="style-selection-toolbar"><label class="inline-field"><input id="templateSelectedOnly" type="checkbox" /> Selected only</label><span id="templateCount" class="hint" aria-live="polite"></span></div></div><div id="templateStyles" class="assignment-list">${eligible
             .map((r) => `<label class="assignment-choice" data-template-row="${esc((r.title + ' ' + domainName(r.domain)).toLowerCase())}" data-slot="${esc(styleSlot(r))}"><input type="checkbox" name="templateStyle" value="${esc(r.id)}" ${chosen.has(r.id) ? 'checked' : ''} /><span><strong>${esc(r.title)}</strong><small>${esc(domainName(r.domain))} · ${esc(kindLabel(r.kind))}</small></span></label>`)
-            .join('')}</div><div id="templateError" class="form-error" role="alert"></div><div class="modal-foot"><button type="button" class="button soft" id="templateBack">Back</button><button type="submit" class="button primary">Save template</button></div></form>`;
+            .join('')}</div><div id="templateError" class="form-error" role="alert"></div><div class="modal-foot"><button type="button" class="button soft" id="templateBack">Back</button><button type="submit" class="button primary">Save preset</button></div></form>`;
     const boxes = () => Array.from(document.querySelectorAll('input[name="templateStyle"]'));
     const slotOf = (b) => b.closest('[data-slot]').dataset.slot;
     const sync = () => {
@@ -1623,7 +2147,7 @@ function templateEdit(t) {
                 body,
             });
             summary = await api('/api/summary');
-            toast('Template saved');
+            toast('Preset saved');
             templatesList();
         }
         catch (e) {
@@ -1657,7 +2181,7 @@ function projectForm() {
         else if (summary?.projectDefaultStyleIds?.includes(r.id)) {
             a = { recordId: r.id, override: null };
         }
-        return `<article class="assignment-row" data-assignment-row="${esc(r.id)}" data-slot="${esc(r.kind + ':' + r.domain + (domainRegistry().find((d) => d.id === r.domain)?.combinable ? ':' + r.id : ''))}"><label class="assignment-choice"><input type="checkbox" name="assignment" value="${esc(r.id)}" ${a ? 'checked' : ''} /><span><strong>${esc(r.title)}</strong><small>${esc(domainName(r.domain))} · ${esc(kindLabel(r.kind))} · ${r.projectId ? 'Project-private' : 'Shared library'}</small></span><span class="assignment-state tag"></span></label><p class="hint">${esc(r.summary)}</p>${r.requiredIds?.length ? `<details class="assignment-dependencies"><summary>${r.requiredIds.length} required dependencies</summary><ul>${r.requiredIds.map((id) => `<li>${esc(items.find((i) => i.id === id)?.title || 'Unavailable record')}</li>`).join('')}</ul></details>` : ''}<details class="shared-instructions"><summary>Style guidelines &amp; requirements</summary><pre>${esc(r.content)}</pre>${styleContract(r)}</details><details class="project-override" ${a?.override ? 'open' : ''} ${a ? '' : 'hidden'}><summary>Customize for this project</summary><label for="override-${esc(r.id)}" class="hint">Optional project-only override: replaces the shared instruction text in this project. Keep applicable shared requirements in your text. Leave blank to inherit the global style; global records and other projects are unchanged.</label><textarea id="override-${esc(r.id)}" rows="3" maxlength="100000" ${a ? '' : 'disabled'}>${esc(a?.override || '')}</textarea></details></article>`;
+        return `<article class="assignment-row" data-assignment-row="${esc(r.id)}" data-slot="${esc(styleSlot(r))}"><label class="assignment-choice"><input type="checkbox" name="assignment" value="${esc(r.id)}" ${a ? 'checked' : ''} /><span><strong>${esc(r.title)}</strong><small>${esc(domainName(r.domain))} · ${esc(kindLabel(r.kind))} · ${r.projectId ? 'Project-private' : 'Shared library'}</small></span><span class="assignment-state tag"></span></label><p class="hint">${esc(r.summary)}</p>${r.requiredIds?.length ? `<details class="assignment-dependencies"><summary>${r.requiredIds.length} required dependencies</summary><ul>${r.requiredIds.map((id) => `<li>${esc(items.find((i) => i.id === id)?.title || 'Unavailable record')}</li>`).join('')}</ul></details>` : ''}<details class="shared-instructions"><summary>Style guidelines &amp; requirements</summary><pre>${esc(r.content)}</pre>${styleContract(r)}</details><details class="project-override" ${a?.override ? 'open' : ''} ${a ? '' : 'hidden'}><summary>Customize for this project</summary><label for="override-${esc(r.id)}" class="hint">Optional project-only override: replaces the shared instruction text in this project. Keep applicable shared requirements in your text. Leave blank to inherit the global style; global records and other projects are unchanged.</label><textarea id="override-${esc(r.id)}" rows="3" maxlength="100000" ${a ? '' : 'disabled'}>${esc(a?.override || '')}</textarea></details></article>`;
     })
         .join('') ||
         '<p class="hint">No active library records available. Activate a style in Library to select it here.</p>'}</div><p id="noAssignments" class="selection-empty" hidden>No styles selected. Turn off Selected only to browse styles.</p></div>
@@ -1855,7 +2379,7 @@ function configurationSection() {
     <div class="configuration-grid">
       <div class="configuration-catalog">
         ${templates().length
-        ? `<label for="projectTemplate">Start from template<select id="projectTemplate">${templates()
+        ? `<label for="projectTemplate">Start from preset<select id="projectTemplate">${templates()
             .map((t) => `<option value="${esc(t.id)}">${esc(t.name)} (${t.styleIds.length} ${t.styleIds.length === 1 ? 'style' : 'styles'})</option>`)
             .join('')}</select></label><p class="hint template-hint">Replaces the current selection with the template's styles. You can still change them below.</p>`
         : ''}
@@ -2314,8 +2838,41 @@ async function saveProject(ev) {
         $('projectError').textContent = e instanceof Error ? e.message : String(e);
     }
 }
+function claudeAccountsSection(accounts) {
+    const from = {
+        default: 'Default folder',
+        shell: 'From a shell alias',
+        found: 'Found on this computer',
+        added: 'Added by you',
+    };
+    const state = (ok, name) => `<span class="tag ${ok ? 'ok' : 'bad'}">${name} ${ok ? 'connected' : 'missing'}</span>`;
+    const connected = accounts.filter((a) => a.hooks && a.mcp).length;
+    const rows = accounts
+        .map((a) => {
+        const name = a.label || a.dir.split(/[\\/]/).pop() || a.dir;
+        const ready = a.hooks && a.mcp;
+        const status = a.exists
+            ? state(a.hooks, 'Hooks') + state(a.mcp, 'MCP')
+            : '<span class="tag">Not used yet</span>';
+        const fix = ready
+            ? ''
+            : `<div class="copy-command"><pre class="setup-command">${esc(a.command)}</pre><button type="button" class="button ghost small" data-copy-command="${esc(a.command)}" aria-label="Copy connect command for ${esc(name)}">Copy</button></div>${a.exists ? '' : '<p class="hint">Start Claude Code with this account once, or run the command now; it creates the folder.</p>'}`;
+        const remove = a.source === 'added'
+            ? iconAction('remove', 'Remove ' + name + ' from this list', `data-claude-dir-remove="${esc(a.dir)}"`)
+            : '';
+        return `<li class="claude-account"><div class="spread-row"><div><strong>${esc(name)}</strong> <span class="hint">${from[a.source]}</span><p><code>${esc(a.dir)}</code></p></div><div class="row-actions">${status}${remove}</div></div>${fix}</li>`;
+    })
+        .join('');
+    return `<section class="card panel claude-accounts space-top-12" aria-labelledby="claudeAccountsTitle">
+    <div class="spread-row"><h2 id="claudeAccountsTitle">Claude Code accounts</h2><div class="row-actions"><span class="chip ${connected === accounts.length ? 'ok' : 'bad'}">${connected} of ${accounts.length} connected</span>${iconAction('refresh', 'Check again', 'id="claudeAccountsRefresh"')}</div></div>
+    <p>Each Claude Code account (a <code>CLAUDE_CONFIG_DIR</code> folder) has its own hooks and MCP servers, so connect each one. Accounts come from your shell aliases, <code>~/.claude-*</code> folders and folders you add.</p>
+    <ul class="plain-list claude-account-list">${rows}</ul>
+    <form id="claudeAccountAdd" class="claude-account-add" novalidate><label for="claudeAccountDir">Add a Claude config folder</label><div class="claude-account-add-row"><input id="claudeAccountDir" required maxlength="500" placeholder="~/.claude-work" spellcheck="false" autocomplete="off" /><button type="submit" class="button primary small">Add folder</button></div><p id="claudeAccountError" class="bad" role="alert"></p></form>
+  </section>`;
+}
 async function activation() {
     const statuses = await api('/api/activation');
+    const accounts = statuses.claudeDirs || [];
     const info = await aboutReady;
     const cli = 'personal-brain';
     const copyLine = (command, label) => `<div class="copy-command"><pre class="setup-command">${esc(command)}</pre><button type="button" class="button ghost small" data-copy-command="${esc(command)}" aria-label="Copy ${esc(label)}">Copy</button></div>`;
@@ -2355,6 +2912,7 @@ async function activation() {
         },
     ];
     layout('Agent setup', 'Connect your coding agents and ChatGPT to your styles.', '', `<section class="agent-grid">${agents.map((a) => `<article class="card panel agent-card" data-agent="${a.key}"><div class="spread-row"><h2>${esc(a.name)}</h2><span class="chip ${a.status.installed ? 'ok' : 'bad'}">${a.status.installed ? okIcon + ' Connected' : warnIcon + ' Not connected'}</span></div><p>${a.does}</p><div class="copy-command"><pre class="setup-command">${esc(a.command)}</pre><button type="button" class="button ghost small" data-copy-command="${esc(a.command)}" aria-label="Copy ${esc(a.name)} install command">Copy</button></div><p class="hint">${a.after} To undo, run <code>${esc(a.command.replace(' connect ', ' disconnect '))}</code>.</p>${otherWays(a.sub)}<p class="hint">Installed file: <code>${esc(a.status.file)}</code></p></article>`).join('')}</section>
+    ${claudeAccountsSection(accounts)}
     <p class="hint space-top-12">Connected means the Personal Brain hook or plugin file is installed. It does not prove the agent has loaded or trusted it; Trace Explorer shows real activity. Connect every agent at once with <code>${esc(cli)} connect all</code>.</p>${info?.mode === 'npx' ? `<div class="notice" role="note"><strong>You are running Personal Brain through npx.</strong> Hooks and plugins point to the npx cache, which npm can clear. For connections that keep working, install it once with <code>npm install -g personal-brain-style</code>, then use <code>personal-brain</code> in place of <code>npx --yes personal-brain-style</code> and reinstall the hooks.</div>` : ''}
     <section class="card panel chat-setup" aria-labelledby="chatTitle">
       <div class="spread-row"><h2 id="chatTitle">ChatGPT</h2><span id="chatStatus" class="chip bad">Not connected</span></div>
@@ -2371,6 +2929,32 @@ async function activation() {
         catch {
             toast('Select the command text to copy it.');
         }
+    }));
+    $('claudeAccountsRefresh').addEventListener('click', () => void activation());
+    $('claudeAccountAdd').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const input = $('claudeAccountDir');
+        const error = $('claudeAccountError');
+        try {
+            await api('/api/activation/claude-dirs', {
+                method: 'POST',
+                body: JSON.stringify({ dir: input.value }),
+            });
+            toast('Claude account added');
+            await activation();
+        }
+        catch (err) {
+            error.textContent = err instanceof Error ? err.message : String(err);
+            input.focus();
+        }
+    });
+    main.querySelectorAll('[data-claude-dir-remove]').forEach((b) => b.addEventListener('click', async () => {
+        await api('/api/activation/claude-dirs', {
+            method: 'DELETE',
+            body: JSON.stringify({ dir: b.dataset.claudeDirRemove }),
+        });
+        toast('Removed from this list. The folder and its settings were not changed.');
+        await activation();
     }));
     let chatPoll;
     const ticked = (project) => {
@@ -2501,6 +3085,13 @@ function discover() {
 const inboxFilter = { status: 'pending' };
 let inboxScope = '';
 const sourceLabel = { user: 'From you', agent: 'From agent', projects: 'From your projects' };
+function scopeChip(projectId, projectName) {
+    const folder = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h7l2 2h9v11H3z"/></svg>';
+    const globe = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>';
+    return projectId
+        ? `<span class="chip scope-chip scope-project" title="Learned in this project; saves to it only">${folder}Project · ${esc(projectName(projectId))}</span>`
+        : `<span class="chip scope-chip scope-global" title="Applies to every project">${globe}Global · all projects</span>`;
+}
 const rewrittenFieldLabels = [
     ['summary', 'Summary'],
     ['useWhen', 'Use when'],
@@ -2546,6 +3137,11 @@ const diagnosisLabel = {
     revision: 'Proposed change',
     execution: 'Rule exists — check it was loaded and followed',
     missing: 'No rule targeted — may need a new style',
+};
+const lessonLabel = { pitfall: 'Mistake to avoid', term: 'Glossary term' };
+const codeLabel = {
+    template: 'Code template from the repository',
+    pattern: 'Code pattern from the repository',
 };
 const actionLabel = {
     revise: 'Revise style',
@@ -2709,9 +3305,184 @@ function styleChecksCard(rows) {
         return '';
     }
     const body = rows
-        .map((r) => `<tr><td data-label="Style"><button class="link-btn" data-edit="${esc(r.id)}">${esc(r.title)}</button> <small class="hint">v${r.version}</small></td><td class="num" data-label="Passed">${r.passed}</td><td class="num" data-label="Failed">${r.failed ? `<span class="bad">${r.failed}</span>` : '0'}</td><td data-label="By agent">${byAgent(r.agents).replace('<br>', '') || '—'}</td></tr>`)
+        .map((r) => `<tr><td data-label="Style"><button class="link-btn" data-edit="${esc(r.id)}">${esc(r.title)}</button> <small class="hint">v${r.version}</small></td><td class="num" data-label="Still failing">${r.open ? `<span class="bad">${r.open}</span>` : '0'}</td><td class="num" data-label="Fixed later">${r.fixed ?? 0}</td><td class="num" data-label="Passed">${r.passed}</td><td class="num" data-label="Failed results">${r.failed}</td><td data-label="By agent">${byAgent(r.agents).replace('<br>', '') || '—'}</td></tr>`)
         .join('');
-    return `<section class="card panel"><h2>How your styles hold up</h2><p class="hint">Requirement results from agents' compliance reviews of each style's current version. Most results are reported by the agent itself, so treat them as a signal, not proof.</p><div class="table-scroll"><table class="record-table effect-table"><thead><tr><th scope="col">Style</th><th scope="col" class="num">Passed</th><th scope="col" class="num">Failed</th><th scope="col">By agent</th></tr></thead><tbody>${body}</tbody></table></div></section>`;
+    const open = rows.flatMap((r) => (r.requirements || []).filter((q) => q.open).map((q) => ({ style: r, q })));
+    reviewFindings = [];
+    const needsUser = /\b(user|your)\b[^.]{0,30}\b(decision|decide|approv)|\bdecision (is )?needed|\bwaits? (on|for) (the )?user/i;
+    const tasks = new Map();
+    for (const { style, q } of open) {
+        const items = q.openItems ?? (q.lastFailure ? [{ ...q.lastFailure, workItem: '', failures: q.failed }] : []);
+        for (const o of items) {
+            const key = `${o.projectId || o.project}|${o.workItem}`;
+            const row = tasks.get(key) || {
+                key,
+                workItem: o.workItem,
+                project: o.project,
+                lastAt: '',
+                runId: o.runId,
+                state: 2,
+                findings: [],
+            };
+            if (o.at > row.lastAt) {
+                row.lastAt = o.at;
+                row.runId = o.runId;
+            }
+            let state = 2;
+            if (q.decision && needsUser.test(o.note)) {
+                state = 0;
+            }
+            else if (o.failures >= 2) {
+                state = 1;
+            }
+            row.state = Math.min(row.state, state);
+            row.findings.push(reviewFindings.push({
+                recordId: style.id,
+                recordVersion: style.version,
+                requirementId: q.id,
+                label: q.label,
+                style: style.title,
+                projectId: o.projectId || '',
+                project: o.project,
+                workItem: o.workItem,
+                note: o.note,
+                at: o.at,
+                failures: o.failures,
+            }) - 1);
+            tasks.set(key, row);
+        }
+    }
+    const states = [
+        {
+            label: 'Needs you',
+            tone: 'bad',
+            next: 'The agent says this needs your decision. Read the findings, decide, then tell the agent.',
+        },
+        {
+            label: 'Failed again',
+            tone: 'bad',
+            next: 'Both review rounds are used up, so the lead decides: fix, accept with a reason, follow-up task or drop. Security and data-loss findings come to you.',
+        },
+        {
+            label: 'Not re-checked',
+            tone: 'warn',
+            next: 'Reviewed once and not scored since. The rework usually fixed it: copy the prompt so the agent runs round 2, or record your decision.',
+        },
+    ];
+    const taskRows = [...tasks.values()].sort((a, b) => a.state - b.state || b.lastAt.localeCompare(a.lastAt));
+    const counts = [0, 1, 2].map((s) => taskRows.filter((r) => r.state === s).length);
+    const taskRow = (r) => {
+        const st = states[r.state];
+        const first = r.findings[0];
+        const list = r.findings
+            .map((i) => {
+            const f = reviewFindings[i];
+            return `<li><label class="finding-pick"><input type="checkbox" name="finding" value="${i}" checked form="decide-${first}" aria-label="Include ${esc(f.label)} in the decision" /><span><b>${esc(f.label)}</b><small>${esc(f.style)}${(f.failures || 0) >= 2 ? ` · <span class="bad">failed ${f.failures} times</span>` : ''}</small><span class="finding-note">${esc(f.note || 'No note')}</span></span></label></li>`;
+        })
+            .join('');
+        return `<details class="task-row" data-task="${esc(r.key)}"><summary><span class="task-id">${r.workItem ? esc(r.workItem) : '<i>No task ID</i>'}</span><span class="task-project">${esc(r.project)}</span><span class="task-count">${r.findings.length} finding${r.findings.length === 1 ? '' : 's'}</span><span class="state-pill ${st.tone}">${st.label}</span><span class="task-when" title="${esc(formatTime(r.lastAt))}">${esc(ago(r.lastAt))}</span></summary><div class="task-body"><p class="check-step">${st.next}</p><ul class="task-findings">${list}</ul><div class="task-actions"><button type="button" class="button small" data-copy-finding="${first}" title="Copies a message for the lead agent in ${esc(r.project)} covering every finding of this task">Copy prompt for the agent</button><details class="check-review" data-review-run="${esc(r.runId)}" data-review-at="${esc(r.lastAt)}"><summary>Show latest review</summary><div class="check-review-body"><p class="hint">Loading the review…</p></div></details></div><form class="decide-form" id="decide-${first}" data-decide-task="${first}"><span class="decide-title">Or decide on the ticked findings yourself</span><label>Decision<select name="decision"><option value="fixed">Fixed, verified outside a review</option><option value="accepted">Accept the risk</option><option value="follow-up">Move to a follow-up task</option><option value="dropped">The change was dropped</option></select></label><label class="decide-reason">Reason<input name="reason" maxlength="500" placeholder="Why, or which task follows it up" /></label><button class="button primary small" type="submit">Save decision</button></form></div></details>`;
+    };
+    const decisions = taskRows.length
+        ? `<div class="task-summary" role="list">${states.map((s, i) => `<span role="listitem" class="state-pill ${counts[i] ? s.tone : 'muted'}">${counts[i]} ${s.label.toLowerCase()}</span>`).join('')}<span class="hint">${taskRows.length} tasks · ${reviewFindings.length} open findings</span></div><div class="task-list"><div class="task-head" aria-hidden="true"><span>Task</span><span>Project</span><span>Findings</span><span>State</span><span>Last review</span></div>${taskRows.map(taskRow).join('')}</div>`
+        : empty('Nothing open', 'Every requirement that failed passed in a later review of the same task. No decision needed.');
+    const bulk = reviewFindings.length
+        ? `<div class="notice check-bulk"><p><b>Clear old findings.</b> Close every open finding older than the age you choose, for example from tasks that have moved on. Each is recorded as your decision.</p><form class="check-bulk-form" data-close-stale-form="1"><label>Older than<select name="days">${[1, 3, 7, 14].map((d) => `<option value="${d}" ${d === 7 ? 'selected' : ''}>${d} day${d === 1 ? '' : 's'}</option>`).join('')}</select></label><button class="button small" type="submit">Close old findings</button></form></div>`
+        : '';
+    return `<section class="card panel"><h2>What needs you</h2><p class="hint">One row per task whose latest agent review still has failing requirements. Open a row to see the findings, then copy a prompt so its agent re-checks them, or record your decision to close them. A failure that passed in a later review of the same task needs nothing. Results are reported by the agents, so read them as a signal, not proof.</p>${bulk}${decisions}</section><section class="card panel"><h2>How your styles hold up</h2><p class="hint">Results for each style's current version. Still failing counts requirements whose latest result is a failure; fixed later counts those that passed afterwards.</p><div class="table-scroll"><table class="record-table effect-table"><thead><tr><th scope="col">Style</th><th scope="col" class="num">Still failing</th><th scope="col" class="num">Fixed later</th><th scope="col" class="num">Passed</th><th scope="col" class="num">Failed results</th><th scope="col">By agent</th></tr></thead><tbody>${body}</tbody></table></div></section>`;
+}
+function reviewDetailHtml(events, at, runId) {
+    const reviews = events.filter((e) => e.eventType === 'compliance.review');
+    const event = reviews.find((e) => e.occurredAt === at) || reviews[0];
+    if (!event) {
+        return '<p class="hint">This review is no longer in the trace (it may be past the retention period).</p>';
+    }
+    let report;
+    try {
+        report = JSON.parse(event.metadata?.complianceReport || '{}');
+    }
+    catch {
+        report = {};
+    }
+    const results = report.results || [];
+    const order = { fail: 0, not_verified: 1, pass: 2 };
+    const label = {
+        fail: '<span class="bad">Failed</span>',
+        not_verified: 'Not verified',
+        pass: '<span class="good">Passed</span>',
+    };
+    const scored = results
+        .filter((r) => r.status in order)
+        .sort((a, b) => order[a.status] - order[b.status]);
+    const rows = scored
+        .map((r) => `<tr><td data-label="Requirement">${esc(r.label || '')}</td><td data-label="Style">${esc(r.style || '')}</td><td data-label="Result">${label[r.status]}</td><td data-label="Finding">${esc(r.note || r.proofNote || '—')}</td></tr>`)
+        .join('');
+    const skipped = results.length - scored.length;
+    const times = events.map((e) => e.occurredAt).sort();
+    const table = rows
+        ? `<div class="table-scroll"><table class="record-table review-results"><thead><tr><th scope="col">Requirement</th><th scope="col">Style</th><th scope="col">Result</th><th scope="col">Finding</th></tr></thead><tbody>${rows}</tbody></table></div>`
+        : '<p class="hint">No requirement was scored in this review.</p>';
+    return `<p class="check-review-meta"><b>Task:</b> ${esc(report.task || 'not recorded')}${report.workItem ? ` · <b>ID:</b> ${esc(report.workItem)}` : ''} · <b>Verdict:</b> ${label[report.status || ''] || esc(report.status || '—')}</p>${table}${skipped ? `<p class="hint">${skipped} more criteria were not scored or did not apply.</p>` : ''}<div class="row-actions"><span class="hint">Session: ${events.length} event${events.length === 1 ? '' : 's'}, ${esc(formatTime(times[0]))} to ${esc(formatTime(times[times.length - 1]))}</span><a class="button ghost small" href="#/trace?runId=${encodeURIComponent(runId)}">Open full session in Trace</a></div>`;
+}
+let reviewFindings = [];
+function findingPrompt(f) {
+    const same = reviewFindings.filter((x) => x.projectId === f.projectId && x.workItem === f.workItem);
+    const task = f.workItem ? `task ${f.workItem}` : 'this project';
+    const lines = same.map((x) => `- ${x.label} (review of ${x.at.slice(0, 10)}): ${x.note || 'no note'}`);
+    return [
+        `Personal Brain still shows ${same.length} review finding${same.length === 1 ? '' : 's'} open for ${task} in ${f.project}:`,
+        ...lines,
+        '',
+        `Check whether the rework fixed ${same.length === 1 ? 'it' : 'them'}. Then run round 2 for ${task}: call brain_review${f.workItem ? ` with workItem "${f.workItem}"` : ''} and score each of these requirements again, as a pass with proof or a fail with the finding.`,
+        'For any finding you decide not to fix, record it as a fail whose note starts with "Decided:" and names the decision (accepted with the reason, follow-up task, or dropped). Security, data-loss or requirement-breaking findings come to me first.',
+    ].join('\n');
+}
+async function recordFindingDecision(items, decision, reason) {
+    const result = await api('/api/review-findings/decision', {
+        method: 'POST',
+        body: JSON.stringify({ items, decision, reason }),
+    });
+    toast(`Recorded your decision on ${result.recorded} finding${result.recorded === 1 ? '' : 's'}`);
+    await feedback();
+}
+function codeProposalView(title, code, text) {
+    let data;
+    try {
+        data = JSON.parse(text);
+    }
+    catch {
+        return `<p class="bad">This proposal is not valid JSON; edit it or dismiss it.</p>`;
+    }
+    const head = `<div class="diff-head"><b>${code.kind === 'template' ? 'New code template' : 'New code pattern'}: ${esc(title)} <span class="hint">key ${esc(code.key)}</span></b></div>`;
+    const intro = `<p>${esc(data.summary || '')}</p><p class="hint">${esc(data.useWhen || '')} If a ${code.kind} with this key exists, applying makes its next version; projects keep their pinned version.</p>`;
+    if (code.kind === 'template') {
+        const s = data.scaffold;
+        const fits = [...(s?.appliesTo?.patterns || []), ...(s?.appliesTo?.languages || [])];
+        return `<div class="diff-file code-proposal">${head}${intro}<p class="hint">From <code>${esc(data.evidence?.source || '')}</code> · goes to <code>${esc(s?.root || '')}</code>${fits.length ? ' · fits ' + esc(fits.join(', ')) : ''}. Placeholders like {{pb:name}} stand for the new feature's name.</p><ul class="code-files">${(s?.files || []).map((f) => `<li><details><summary><code>${esc(f.path)}</code></summary><pre>${esc(f.content)}</pre></details></li>`).join('')}</ul></div>`;
+    }
+    const e = data.evidence;
+    const rules = data.pattern?.rules || [];
+    const fit = new Map((e?.rules || []).map((x) => [x.id, x]));
+    const broken = (e?.rules || []).filter((x) => x.violations > 0).length;
+    const checkable = (e?.rules || []).filter((x) => x.check !== 'review').length;
+    const summary = e?.rules
+        ? `<p class="${broken ? 'bad' : 'good'}"><b>Checked on this repository:</b> ${e.files} files${e.languages?.length ? ' (' + esc(e.languages.join(', ')) + ')' : ''} · ${checkable - broken} of ${checkable} checkable rules already hold${broken ? `; ${broken} broken in the code today` : ''}${e.checkedAt ? ` · ${esc(new Date(e.checkedAt).toLocaleString())}` : ''}</p>${e.notVerified?.length ? `<p class="hint">Not verified: ${esc(e.notVerified.join('; '))}</p>` : ''}`
+        : '<p class="hint">No evidence attached.</p>';
+    return `<div class="diff-file code-proposal">${head}${intro}${summary}<div class="table-scroll"><table class="record-table"><caption class="sr-only">Proposed rules</caption><thead><tr><th scope="col">Rule</th><th scope="col">Severity</th><th scope="col">In the code now</th></tr></thead><tbody>${rules
+        .map((r) => {
+        const f = fit.get(r.id);
+        let now = '<span class="hint">not checked</span>';
+        if (f?.violations) {
+            now = `<span class="bad">${f.violations} broken</span><br><span class="hint">${esc(f.examples.join(', '))}</span>`;
+        }
+        else if (f?.check === 'review') {
+            now = '<span class="hint">review question: not checked automatically</span>';
+        }
+        else if (f) {
+            now = '<span class="good">holds</span>';
+        }
+        return `<tr><td><b>${esc(r.id)}</b><p>${esc(r.tell)}</p></td><td><span class="tag">${esc(r.severity)}</span></td><td>${now}</td></tr>`;
+    })
+        .join('')}</tbody></table></div><details><summary>Settings and full rules (JSON)</summary><pre>${esc(JSON.stringify(data.pattern, null, 2))}</pre></details></div>`;
 }
 function inboxItem(r, projectName) {
     const t = r.target;
@@ -2731,10 +3502,17 @@ function inboxItem(r, projectName) {
     if (r.action === 'forget') {
         change = `<p>Archive <b>${esc(t?.title || 'missing style')}</b>. Reversible from History.</p>`;
     }
+    else if (r.proposal?.code && r.proposedContent != null) {
+        change = codeProposalView(r.proposal.title, r.proposal.code, r.proposedContent);
+    }
     else if (r.proposedContent != null) {
         const revise = !!t && r.action === 'revise';
         const title = r.proposal
-            ? 'New style: ' + esc(r.proposal.title) + ' · ' + esc(r.proposal.domain)
+            ? (r.proposal.type ? lessonLabel[r.proposal.type] : 'New style') +
+                ': ' +
+                esc(r.proposal.title) +
+                ' · ' +
+                esc(domainName(r.proposal.domain))
             : `${esc(t?.title || 'Style')} <span class="hint">v${r.baseVersion} → proposed</span>`;
         const d = lineDiff(revise ? t.content : '', r.proposedContent);
         change = `<div class="diff-file"><div class="diff-head"><b>${title}</b><span class="diff-stat"><span class="good">+${d.added}</span> <span class="bad">−${d.removed}</span></span></div>${d.html}</div>`;
@@ -2769,7 +3547,7 @@ function inboxItem(r, projectName) {
         ? `<div class="evidence"><p class="hint">${r.evidence.independent} correction(s) · ${r.evidence.counter} accepted outcome(s) under the current rule${r.evidenceIds.length ? ` · consolidates ${r.evidenceIds.length} item(s)` : ''}${reviewLine(r.evidence.reviews, t?.version)}</p></div>`
         : '';
     const more = separate + (r.analysis ? projectEvidence(r.analysis) : '') + tools;
-    return `<div class="feedback-item diag-${r.diagnosis}"><div class="spread-row"><label class="inline-check"><input type="checkbox" data-inbox-select="${r.id}" data-inbox-blocked="${needsReview}" aria-label="Select item"> ${ch(actionLabel[r.action])} ${ch(sourceLabel[r.source])}${r.projectId ? ' ' + ch(projectName(r.projectId)) : ' ' + ch('Global')}</label><span class="hint">${esc(formatTime(r.createdAt))}</span></div>${r.diagnosis === 'revision' ? '' : `<p class="hint">${esc(diagnosisLabel[r.diagnosis])}</p>`}<p>${esc(readableNote(r))}</p>${warnings.map((w) => `<p class="bad">${esc(w)}</p>`).join('')}${evidence}${change}${r.analysis?.resolution ? `<p><b>Your conflict resolution:</b> ${esc(r.analysis.resolution)}</p>` : ''}${r.analysis && r.status === 'pending' ? `<p class="hint">Apply creates a new version of the global style for every project that uses it.${r.analysis.projectOnly?.length ? ` Apply to ${esc(r.analysis.projectOnly.map((p) => p.name).join(' or '))} only saves a private copy there and leaves the global style unchanged.` : ' Project-only copies are not changed.'}</p>` : ''}${actions}${more ? `<details class="proposal-more"><summary>More about this change</summary>${more}</details>` : ''}</div>`;
+    return `<div class="feedback-item diag-${r.diagnosis} ${r.projectId ? 'is-project' : 'is-global'}"><div class="spread-row"><label class="inline-check"><input type="checkbox" data-inbox-select="${r.id}" data-inbox-blocked="${needsReview}" aria-label="Select item"> ${ch(r.proposal?.code ? codeLabel[r.proposal.code.kind] : actionLabel[r.action])} ${ch(sourceLabel[r.source])} ${scopeChip(r.projectId, projectName)}</label><span class="hint">${esc(formatTime(r.createdAt))}</span></div>${r.diagnosis === 'revision' || r.proposal?.code ? '' : `<p class="hint">${esc(diagnosisLabel[r.diagnosis])}</p>`}<p>${esc(readableNote(r))}</p>${warnings.map((w) => `<p class="bad">${esc(w)}</p>`).join('')}${evidence}${change}${r.analysis?.resolution ? `<p><b>Your conflict resolution:</b> ${esc(r.analysis.resolution)}</p>` : ''}${r.analysis && r.status === 'pending' ? `<p class="hint">Apply creates a new version of the global style for every project that uses it.${r.analysis.projectOnly?.length ? ` Apply to ${esc(r.analysis.projectOnly.map((p) => p.name).join(' or '))} only saves a private copy there and leaves the global style unchanged.` : ' Project-only copies are not changed.'}</p>` : ''}${actions}${more ? `<details class="proposal-more"><summary>More about this change</summary>${more}</details>` : ''}</div>`;
 }
 function comparisonResult(run) {
     if (run.status === 'ready') {
@@ -2924,14 +3702,14 @@ async function feedback() {
     const auto = health.recentAutomatic.length
         ? `<section class="card panel"><h2>Recent automatic actions</h2>${health.recentAutomatic.map((a) => `<p class="hint">${esc(formatTime(a.at))} · ${esc(a.detail)}</p>`).join('')}</section>`
         : '';
-    const settings = `<section class="card panel learning-settings"><h2>Settings</h2><div class="field space-top-20"><label for="learnMode">Learning</label><select id="learnMode">${option('suggest', 'On — ask me before changing anything', health.mode)}${option('explicit', 'On — save my own remember/forget requests right away', health.mode)}${option('off', 'Off — stop learning', health.mode)}</select></div><label class="inline-check learn-auto"><input type="checkbox" id="learnAutoProjects"${health.autoProjects ? ' checked' : ''}> Compare my projects automatically when their styles change</label><div class="field"><label for="learnAgent">Agent used to compare projects</label><select id="learnAgent">${option('', 'Automatic (Codex, else Claude)', health.agent)}${option('codex', 'Codex', health.agent)}${option('claude', 'Claude', health.agent)}</select></div><label class="inline-check learn-auto"><input type="checkbox" id="learnAuto"${health.autoConsolidate ? ' checked' : ''}> Merge identical proposals into one</label><div class="field"><label for="learnRetention">Forget decided items after (days, 0 = never)</label><input id="learnRetention" type="number" min="0" max="3650" value="${health.retentionDays}"></div><fieldset class="field"><legend>Don't learn from these projects</legend>${projects.map((p) => `<label class="inline-check"><input type="checkbox" data-learn-pause="${p.id}"${health.pausedProjects.includes(p.id) ? ' checked' : ''}> ${esc(p.name)}</label>`).join('') || '<p class="hint">No projects</p>'}</fieldset><p class="hint">${health.suppressions} dismissed idea(s) won't be suggested again.${health.suppressions ? ' <button class="link-btn" data-action="learning-clear-suppressions">Allow dismissed ideas again</button>' : ''}</p><button class="button primary" data-action="learning-settings">Save settings</button></section>`;
+    const settings = `<section class="card panel learning-settings"><h2>Settings</h2><div class="field space-top-20"><label for="learnMode">Learning</label><select id="learnMode">${option('suggest', 'On — ask me before changing anything', health.mode)}${option('explicit', 'On — save my own remember/forget requests right away', health.mode)}${option('off', 'Off — stop learning', health.mode)}</select></div><label class="inline-check learn-auto"><input type="checkbox" id="learnAutoProjects"${health.autoProjects ? ' checked' : ''}> Compare my projects automatically when their styles change</label><div class="field"><label for="learnAgent">Agent used to compare projects</label><select id="learnAgent">${option('', 'Automatic (Codex, else Claude)', health.agent)}${option('codex', 'Codex', health.agent)}${option('claude', 'Claude', health.agent)}</select></div><label class="inline-check learn-auto"><input type="checkbox" id="learnAuto"${health.autoConsolidate ? ' checked' : ''}> Merge identical proposals into one</label><div class="field"><label for="learnRetention">Forget decided items after (days, 0 = never)</label><input id="learnRetention" type="number" min="0" max="3650" value="${health.retentionDays}"></div><fieldset class="field"><legend>Don't learn from these projects</legend>${projects.map((p) => `<label class="inline-check"><input type="checkbox" data-learn-pause="${p.id}"${health.pausedProjects.includes(p.id) ? ' checked' : ''}> ${esc(p.name)}</label>`).join('') || '<p class="hint">No projects</p>'}</fieldset><fieldset class="field"><legend>Save right away in these projects</legend><p class="hint">Agents' remember/forget requests for these projects, including mistakes to avoid and glossary terms, are saved without asking. Remove any of them later from the project's Styles tab.</p>${projects.map((p) => `<label class="inline-check"><input type="checkbox" data-learn-explicit="${p.id}"${(health.explicitProjects || []).includes(p.id) ? ' checked' : ''}${health.mode === 'suggest' ? '' : ' disabled'}> ${esc(p.name)}</label>`).join('') || '<p class="hint">No projects</p>'}</fieldset><p class="hint">${health.suppressions} dismissed idea(s) won't be suggested again.${health.suppressions ? ' <button class="link-btn" data-action="learning-clear-suppressions">Allow dismissed ideas again</button>' : ''}</p><button class="button primary" data-action="learning-settings">Save settings</button></section>`;
     const askAutoLearning = `<section class="card panel learning-ask" aria-labelledby="learnAskTitle"><h2 id="learnAskTitle">Learn from your projects automatically?</h2><p>When a project's customized styles change, Personal Brain asks your Codex or Claude command-line tool to compare them and suggest updates to your shared styles. This uses your agent account. Nothing changes until you apply a suggestion, and you can change this later in Settings.</p><div class="row-actions"><button class="button primary" data-learn-auto-answer="on">Turn on</button><button class="button ghost" data-learn-auto-answer="off">Keep it off</button></div></section>`;
     const tell = `<details class="card panel learning-tell"><summary>Tell Personal Brain something yourself</summary><div class="field space-top-20"><label for="fbNote">What should agents do differently?</label><textarea id="fbNote" rows="4" placeholder="e.g. Never compress code into one line"></textarea></div><button class="button primary small" data-action="feedback">Send</button></details>`;
     const [tone, state] = learningState(health.projects);
     const checks = staleExportsCard(health.staleExports) + styleChecksCard(health.styleChecks);
     const nav = `<nav class="project-tabs" aria-label="Learning sections">${[
         ['proposals', `Proposed changes${health.pending ? ` (${health.pending})` : ''}`],
-        ['checks', 'Style checks'],
+        ['checks', 'Review follow-ups'],
         ['auto', `Automatic learning <span class="learn-badge ${tone}">${state}</span>`],
         ['settings', 'Settings'],
     ]
@@ -2960,6 +3738,12 @@ async function feedback() {
     $('learnSelectAll')?.addEventListener('change', (ev) => {
         const on = ev.target.checked;
         main.querySelectorAll('[data-inbox-select]').forEach((c) => (c.checked = on));
+    });
+    document.getElementById('learnMode')?.addEventListener('change', (e) => {
+        const suggest = e.target.value === 'suggest';
+        main
+            .querySelectorAll('[data-learn-explicit]')
+            .forEach((c) => (c.disabled = !suggest));
     });
     main.querySelectorAll('[data-learn-auto-answer]').forEach((b) => b.addEventListener('click', async () => {
         const on = b.dataset.learnAutoAnswer === 'on';
@@ -3029,27 +3813,75 @@ function benchGap(run, agent, taskId) {
 }
 const gapTone = (d) => ({ 1: 'good', [-1]: 'bad' })[Math.sign(d ?? 0)] || '';
 const gapText = (d) => d === null ? '—' : `<b class="${gapTone(d)}">${d > 0 ? '+' : ''}${d} pts</b>`;
-function benchSummary(run, tasks) {
+const checkKinds = {
+    contains: 'Contains',
+    absent: 'Leaves out',
+    regex: 'Matches',
+};
+function checkText(label) {
+    const [, kind = '', value = label] = /^(\w+): ([\s\S]*)$/.exec(label) || [];
+    return `<span class="check-kind">${esc(checkKinds[kind] || kind)}</span> <code>${esc(value)}</code>`;
+}
+function checkCell(results, label) {
+    if (!results.length) {
+        return '<span class="hint">No answer</span>';
+    }
+    const missed = results.filter((r) => r.failed.includes(label)).length;
+    if (!missed) {
+        return '<span class="good">Passed</span>';
+    }
+    return `<span class="bad">Missed${results.length > 1 ? ` ${missed} of ${results.length}` : ''}</span>`;
+}
+const benchBar = (label, rate, cls) => `<span class="bench-bar ${cls}"><span>${label}</span>${rate === null ? '<span class="hint">No answer</span>' : `<meter min="0" max="100" value="${rate}" aria-label="${label} ${rate}%"></meter><b>${rate}%</b>`}</span>`;
+function benchSummary(run, tasks, withDate = true) {
     const rows = run.taskIds
         .flatMap((id) => run.agents.map((a) => {
-        const title = tasks.find((t) => t.id === id)?.title || 'Deleted task';
+        const task = tasks.find((t) => t.id === id);
         const g = benchGap(run, a, id);
-        const misses = [...new Set(g.misses)];
-        return `<tr><td data-label="Task">${esc(title)}${run.agents.length > 1 ? ` <span class="hint">${esc(agentName(a))}</span>` : ''}</td><td class="num" data-label="With styles">${pctText(g.w)}</td><td class="num" data-label="Without">${pctText(g.wo)}</td><td class="num" data-label="Difference">${gapText(g.d)}</td><td data-label="Missed with styles">${misses.map((m) => `<code>${esc(m)}</code>`).join(' ') || '<span class="hint">None</span>'}</td></tr>`;
+        const side = (c) => run.results.filter((r) => !r.error && r.condition === c && r.agent === a && r.taskId === id);
+        const [withRuns, withoutRuns] = [side('with'), side('without')];
+        const labels = [
+            ...new Set([
+                ...(task?.checks || []).map((c) => `${c.kind}: ${c.value}`),
+                ...[...withRuns, ...withoutRuns].flatMap((r) => r.failed),
+            ]),
+        ];
+        const checks = labels
+            .map((l) => ({ l, w: checkCell(withRuns, l), wo: checkCell(withoutRuns, l) }))
+            .sort((x, y) => Number(x.w === x.wo) - Number(y.w === y.wo));
+        const missedWith = new Set(g.misses).size;
+        let note = 'Every check passed with styles.';
+        if (g.w === null) {
+            note = 'No scored answer with styles; the calls failed.';
+        }
+        else if (missedWith) {
+            note = `${missedWith} check${missedWith > 1 ? 's' : ''} missed with styles.`;
+        }
+        const table = labels.length
+            ? `<table class="record-table bench-checks"><thead><tr><th scope="col">Check</th><th scope="col">With styles</th><th scope="col">Without</th></tr></thead><tbody>${checks.map((c) => `<tr><td data-label="Check">${checkText(c.l)}</td><td data-label="With styles">${c.w}</td><td data-label="Without">${c.wo}</td></tr>`).join('')}</tbody></table>`
+            : '';
+        return `<details class="bench-row"><summary><span class="bench-task"><strong>${esc(task?.title || 'Deleted task')}</strong>${run.agents.length > 1 ? ` <span class="hint">${esc(agentName(a))}</span>` : ''}</span><span class="bench-bars">${benchBar('With styles', g.w, 'with')}${benchBar('Without', g.wo, 'without')}</span><span class="bench-diff">${gapText(g.d)}</span></summary><div class="bench-body"><p class="hint">${note}</p>${table}</div></details>`;
     }))
         .join('');
     const errors = run.results.filter((r) => r.error);
+    const meta = [
+        withDate ? esc(formatTime(run.createdAt)) : '',
+        run.agents.map(agentName).join(', '),
+        `${run.runs} run${run.runs > 1 ? 's' : ''} per task`,
+        `${run.results.length - errors.length} of ${run.planned} calls answered`,
+        run.status === 'ready' ? '' : esc(run.status),
+    ].filter(Boolean);
     const status = run.status === 'running'
         ? `<p class="hint" aria-live="polite">Running · ${run.results.length} of ${run.planned} agent calls done <button class="link-btn" data-bench-stop="${esc(run.id)}">Stop</button></p>`
-        : `<p class="hint">${esc(formatTime(run.createdAt))} · ${run.agents.map(agentName).join(', ')} · ${run.runs} run(s) per task · ${run.results.length} of ${run.planned} calls${run.status === 'ready' ? '' : ' · ' + esc(run.status)}</p>`;
+        : `<p class="hint">${meta.join(' · ')}</p>`;
     const errorNote = errors.length
-        ? `<p class="bad" role="alert">${errors.length} call(s) failed: ${esc(errors[0].error || '')}</p>`
+        ? `<p class="bench-warning" role="status">${errors.length} call${errors.length > 1 ? 's' : ''} failed, so some tasks show no answer. ${esc(errors[0].error || '')}</p>`
         : '';
-    return `${status}${errorNote}<div class="table-scroll"><table class="record-table effect-table"><thead><tr><th scope="col">Task</th><th scope="col" class="num">With styles</th><th scope="col" class="num">Without</th><th scope="col" class="num">Difference</th><th scope="col">Checks missed with styles</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    return `${status}${errorNote}<div class="bench-list"><div class="bench-head" aria-hidden="true"><span>Task</span><span>Checks passed</span><span>Difference</span></div>${rows}</div>`;
 }
 function benchTaskForm(task, projects) {
     const checks = task ? task.checks.map((c) => `${c.kind}: ${c.value}`).join('\n') : '';
-    return `<form id="benchTaskForm" class="effect-task-form"><h3>${task ? 'Edit task' : 'New task'}</h3><div class="effect-form-grid"><div class="field"><label for="benchTitle">Title</label><input id="benchTitle" name="title" required maxlength="150" value="${esc(task?.title || '')}"></div><div class="field"><label for="benchProject">Project whose styles it tests</label><select id="benchProject" name="projectId" required>${projects.map((p) => `<option value="${esc(p.id)}"${p.id === task?.projectId ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div></div><div class="field"><label for="benchPrompt">Prompt — a real request from your work</label><textarea id="benchPrompt" name="prompt" rows="4" required maxlength="20000">${esc(task?.prompt || '')}</textarea></div><div class="field"><label for="benchChecks">Checks, one per line</label><textarea id="benchChecks" name="checks" rows="4" required aria-describedby="benchChecksHelp" placeholder="contains: <html&#10;absent: TODO&#10;regex: flowchart|sequenceDiagram">${esc(checks)}</textarea><p class="hint" id="benchChecksHelp">Start each line with <code>contains:</code>, <code>absent:</code> or <code>regex:</code>; matching ignores case. Check what your styles ask for.</p></div><p class="bad" id="benchTaskError" role="alert"></p><div class="row-actions"><button type="submit" class="button primary small">${task ? 'Save task' : 'Add task'}</button><button type="button" class="button ghost small" data-bench-cancel-edit>Cancel</button></div></form>`;
+    return `<form id="benchTaskForm" class="effect-task-form"><h3>${task ? 'Edit task' : 'New task'}</h3><div class="effect-form-grid"><div class="field"><label for="benchTitle">Title</label><input id="benchTitle" name="title" required maxlength="150" value="${esc(task?.title || '')}"></div><div class="field"><label for="benchProject">Project whose styles it tests</label><select id="benchProject" name="projectId" required>${projects.map((p) => `<option value="${esc(p.id)}"${p.id === task?.projectId ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div></div><div class="field"><label for="benchPrompt">Prompt — a real request from your work</label><textarea id="benchPrompt" name="prompt" rows="4" required maxlength="20000">${esc(task?.prompt || '')}</textarea></div><div class="field"><label for="benchChecks">Checks, one per line</label><textarea id="benchChecks" name="checks" rows="4" aria-describedby="benchChecksHelp" placeholder="contains: <html&#10;absent: TODO&#10;regex: flowchart|sequenceDiagram">${esc(checks)}</textarea><p class="hint" id="benchChecksHelp">Start each line with <code>contains:</code>, <code>absent:</code> or <code>regex:</code>; matching ignores case. Check what your styles ask for. Optional for repository tasks.</p></div><fieldset class="field"><legend>Repository task (optional): judge the code, not the answer</legend><div class="effect-form-grid"><div class="field"><label for="benchAcceptance">Acceptance command</label><input id="benchAcceptance" name="acceptanceCommand" maxlength="500" placeholder="npm test" value="${esc(task?.acceptance?.command || '')}" aria-describedby="benchRepoHelp"></div><div class="field"><label for="benchHoldout">Hold-out folder</label><input id="benchHoldout" name="holdoutDir" placeholder="/Users/me/holdout/orders" value="${esc(task?.acceptance?.holdoutDir || '')}" aria-describedby="benchRepoHelp"></div></div><p class="hint" id="benchRepoHelp">With a command, every call works in a fresh git worktree of the project's linked repository at its last commit: with styles uses your normal hooks and Personal Brain, without turns them off. The command decides pass or fail; with a hold-out folder it runs again with <code>HOLDOUT_DIR</code> set, and the agent never sees those tests.</p></fieldset><p class="bad" id="benchTaskError" role="alert"></p><div class="row-actions"><button type="submit" class="button primary small">${task ? 'Save task' : 'Add task'}</button><button type="button" class="button ghost small" data-bench-cancel-edit>Cancel</button></div></form>`;
 }
 let effectTab = 'agents';
 async function effectiveness() {
@@ -3097,7 +3929,7 @@ async function effectiveness() {
         const editing = benchEditing === 'new' ? null : tasks.find((t) => t.id === benchEditing) || null;
         const form = benchEditing ? benchTaskForm(editing, projects) : '';
         const taskRows = tasks
-            .map((t) => `<tr><td data-label="Include"><input type="checkbox" data-bench-task="${esc(t.id)}" checked aria-label="Include ${esc(t.title)}"></td><td data-label="Task"><strong>${esc(t.title)}</strong></td><td data-label="Project">${esc(projectName(t.projectId))}</td><td class="num" data-label="Checks">${t.checks.length}</td><td><div class="row-actions">${iconAction('edit', 'Edit ' + t.title, `data-bench-edit="${esc(t.id)}"`)}${iconAction('remove', 'Delete ' + t.title, `data-bench-delete="${esc(t.id)}"`)}</div></td></tr>`)
+            .map((t) => `<tr><td data-label="Include"><input type="checkbox" data-bench-task="${esc(t.id)}" checked aria-label="Include ${esc(t.title)}"></td><td data-label="Task"><strong>${esc(t.title)}</strong></td><td data-label="Project">${esc(projectName(t.projectId))}</td><td class="num" data-label="Checks">${t.acceptance ? `Repository${t.checks.length ? ` + ${t.checks.length}` : ''}` : t.checks.length}</td><td><div class="row-actions">${iconAction('edit', 'Edit ' + t.title, `data-bench-edit="${esc(t.id)}"`)}${iconAction('remove', 'Delete ' + t.title, `data-bench-delete="${esc(t.id)}"`)}</div></td></tr>`)
             .join('');
         const runBar = `<div class="effect-run-bar"><fieldset class="inline-field"><legend class="sr-only">Agents</legend><span class="effect-run-label">Agents</span><label class="inline-check"><input type="checkbox" data-bench-agent="codex" checked> Codex</label><label class="inline-check"><input type="checkbox" data-bench-agent="claude" checked> Claude</label></fieldset><label class="inline-field effect-run-label">Runs per task<select id="benchRuns">${[1, 2, 3, 4, 5].map((n) => `<option${n === 3 ? ' selected' : ''}>${n}</option>`).join('')}</select></label><button class="button primary" data-action="bench-run"${running ? ' disabled' : ''}>Run comparison</button><span class="hint" id="benchPlanned" aria-live="polite"></span></div><p class="hint">Uses your Codex or Claude account. Each run answers every task twice: with the project styles and without. Three runs per task smooth out answers that vary.</p>`;
         const tasksBlock = tasks.length
@@ -3105,7 +3937,7 @@ async function effectiveness() {
             : empty('No tasks yet', 'Add 5–20 real requests from your work, each with checks for what your styles ask for.');
         const older = runs
             .slice(1)
-            .map((r) => `<details class="effect-older"><summary>${esc(formatTime(r.createdAt))} · ${r.agents.map(agentName).join(', ')} · ${gapText(benchGap(r).d)}</summary>${benchSummary(r, tasks)}</details>`)
+            .map((r) => `<details class="effect-older"><summary>${esc(formatTime(r.createdAt))} · ${r.agents.map(agentName).join(', ')} · ${r.taskIds.length} task${r.taskIds.length > 1 ? 's' : ''} · ${gapText(benchGap(r).d)}</summary>${benchSummary(r, tasks, false)}</details>`)
             .join('');
         body = `<section class="card panel"><div class="panel-head"><div><h2>Latest result</h2><p class="hint">Share of checks passed by the same task, answered with and without your styles.</p></div></div>${latest ? benchSummary(latest, tasks) : empty('No comparison yet', 'Choose tasks below and run a comparison.')}${older ? `<h3 class="space-top-18">Earlier comparisons</h3>${older}` : ''}</section><section class="card panel"><div class="panel-head"><div><h2>Tasks</h2><p class="hint">Select the tasks to compare.</p></div>${benchEditing ? '' : '<button class="button ghost small" data-bench-add>＋ New task</button>'}</div>${form}${tasksBlock}</section>`;
     }
@@ -3139,6 +3971,8 @@ async function effectiveness() {
                     projectId: form.get('projectId'),
                     prompt: form.get('prompt'),
                     checks: form.get('checks'),
+                    acceptanceCommand: form.get('acceptanceCommand'),
+                    holdoutDir: form.get('holdoutDir'),
                 }),
             });
             benchEditing = null;
@@ -3501,17 +4335,75 @@ function showEditorTab(index, focus = false) {
 }
 function filterEditorLinks() {
     const query = $('editRequiredSearch').value.trim().toLowerCase();
-    let visible = 0, selected = 0;
+    let visible = 0;
     document.querySelectorAll('#editRequired .dependency-choice').forEach((row) => {
         row.hidden = !(row.textContent || '').toLowerCase().includes(query);
         if (!row.hidden) {
             visible++;
         }
-        if (row.querySelector('input')?.checked) {
-            selected++;
+        const mode = row.querySelector('select.link-mode')?.value || '';
+        const when = row.querySelector('.link-when');
+        if (when) {
+            when.hidden = mode !== 'conditional';
         }
     });
-    $('editRequiredCount').textContent = `${visible} matching styles · ${selected} selected`;
+    const modes = editorLinks();
+    $('editRequiredCount').textContent =
+        `${visible} matching styles · ${modes.required.length} always · ${modes.conditional.length} only when`;
+    linkSummary();
+}
+let editorLinkContext = { usedBy: '' };
+const LINK_ACTIVITIES = `<datalist id="linkActivities">${['analyze', 'research', 'architecture', 'design', 'plan', 'implement', 'refactor', 'test', 'review', 'document', 'release', 'operate'].map((a) => `<option value="${a}"></option>`).join('')}</datalist>`;
+const linkList = (v) => v
+    .split(',')
+    .map((x) => x.trim().toLowerCase())
+    .filter(Boolean);
+function editorLinks() {
+    const required = [];
+    const conditional = [];
+    document.querySelectorAll('#editRequired .dependency-choice').forEach((row) => {
+        const select = row.querySelector('select.link-mode');
+        const id = select?.dataset?.linkId;
+        if (!select || !id) {
+            return;
+        }
+        if (select.value === 'required') {
+            required.push(id);
+        }
+        else if (select.value === 'conditional') {
+            const kept = JSON.parse(row.dataset.when || '{}');
+            const activities = linkList(row.querySelector('[data-when="activities"]').value);
+            const languages = linkList(row.querySelector('[data-when="languages"]').value);
+            const when = { ...kept };
+            delete when.activities;
+            delete when.languages;
+            conditional.push({
+                recordId: id,
+                title: row.querySelector('strong')?.textContent || id,
+                when: {
+                    ...when,
+                    ...(activities.length ? { activities } : {}),
+                    ...(languages.length ? { languages } : {}),
+                },
+            });
+        }
+    });
+    return { required, conditional };
+}
+const whenText = (w) => Object.entries(w)
+    .map(([k, v]) => `${k === 'activities' ? 'when' : 'for'} ${v.join('/')}`)
+    .join(', ') || 'condition not set';
+function linkSummary() {
+    const box = document.getElementById('editLinkSummary');
+    if (!box) {
+        return;
+    }
+    const links = editorLinks();
+    const chip = (id, title, extra = '') => `<span class="link-chip${extra ? ' conditional' : ''}">${esc(title)}${extra ? ` <small>${esc(extra)}</small>` : ''}<button type="button" class="link-chip-remove" data-unlink="${esc(id)}" aria-label="Remove link to ${esc(title)}" title="Remove link">×</button></span>`;
+    const title = (id) => items.find((r) => r.id === id)?.title || id;
+    const chips = links.required.map((id) => chip(id, title(id))).join('') +
+        links.conditional.map((l) => chip(l.recordId, l.title, whenText(l.when))).join('');
+    box.innerHTML = `<div><b>Loads with this style</b>${chips ? `<div class="link-chips">${chips}</div>` : '<p class="hint">Nothing. Add a link below.</p>'}</div><div><b>Used by</b>${editorLinkContext.usedBy}</div>`;
 }
 let editorDirty = false;
 function closeEditor() {
@@ -3553,7 +4445,6 @@ function openEditor(record = null) {
             standardLanguage: record?.standardLanguage,
             appliesWhen: record?.appliesWhen,
             preferences: record?.preferences || [],
-            supportingLinks: record?.supportingLinks || [],
             skillBindings: record?.skillBindings || [],
         }, null, 2),
         editKeyId: record?.keyId || '',
@@ -3582,12 +4473,45 @@ function openEditor(record = null) {
     }
     $('editAlwaysApply').checked = !!record?.alwaysApply;
     $('editKeyId').readOnly = !!record;
-    const linked = new Set(record?.requiredIds || []);
+    const conditionalLinks = new Map((record?.supportingLinks || []).map((l) => [l.recordId, l.when]));
+    const linked = new Set([...(record?.requiredIds || []), ...conditionalLinks.keys()]);
+    const required = new Set(record?.requiredIds || []);
     const owner = record?.projectId || (active === 'projects' ? selectedProject?.id : undefined);
-    const choices = items.filter((r) => (!r.projectId || r.projectId === owner) &&
+    const loads = new Set();
+    for (let grew = !!record; grew;) {
+        grew = false;
+        for (const r of items) {
+            if (!loads.has(r.id) &&
+                (r.requiredIds || []).some((id) => id === record.id || loads.has(id))) {
+                loads.add(r.id);
+                grew = true;
+            }
+        }
+    }
+    const users = items.filter((r) => (r.requiredIds || []).includes(record?.id || '-') ||
+        (r.supportingLinks || []).some((l) => l.recordId === record?.id));
+    editorLinkContext = {
+        usedBy: users.length
+            ? `<p class="hint">${users.length} style${users.length === 1 ? '' : 's'} load this one, so changes here reach them too: ${users.map((r) => esc(r.title)).join(', ')}</p>`
+            : '<p class="hint">No other style loads this one.</p>',
+    };
+    const choices = items
+        .filter((r) => (!r.projectId || r.projectId === owner) &&
         r.id !== record?.id &&
-        (r.status === 'active' || linked.has(r.id)));
-    const checkbox = (id, title, detail) => `<label class="dependency-choice"><input type="checkbox" name="requiredStyle" value="${esc(id)}" ${linked.has(id) ? 'checked' : ''} /><span><strong>${esc(title)}</strong><small>${esc(detail)}</small></span></label>`;
+        (linked.has(r.id) || (r.status === 'active' && !r.compatibility && !loads.has(r.id))))
+        .sort((a, b) => Number(linked.has(b.id)) - Number(linked.has(a.id)));
+    const checkbox = (id, title, detail) => {
+        const when = conditionalLinks.get(id) || {};
+        let mode = '';
+        if (required.has(id)) {
+            mode = 'required';
+        }
+        else if (conditionalLinks.has(id)) {
+            mode = 'conditional';
+        }
+        const option = (value, label) => `<option value="${value}" ${mode === value ? 'selected' : ''}>${label}</option>`;
+        return `<div class="dependency-choice" data-when="${esc(JSON.stringify(when))}"><span><strong>${esc(title)}</strong><small>${esc(detail)}</small></span><select class="link-mode select" data-link-id="${esc(id)}" aria-label="Link to ${esc(title)}">${option('', 'No link')}${option('required', 'Always')}${option('conditional', 'Only when…')}</select><span class="link-when" ${mode === 'conditional' ? '' : 'hidden'}><label>Tasks<input data-when="activities" value="${esc((when.activities || []).join(', '))}" placeholder="implement, design" list="linkActivities" /></label><label>Languages<input data-when="languages" value="${esc((when.languages || []).join(', '))}" placeholder="typescript, csharp" /></label></span></div>`;
+    };
     $('editRequired').innerHTML =
         choices
             .map((r) => checkbox(r.id, r.title, domainName(r.domain) + (r.status !== 'active' ? ' · ' + r.status : '')))
@@ -3596,6 +4520,7 @@ function openEditor(record = null) {
                 .filter((id) => !items.some((r) => r.id === id))
                 .map((id) => checkbox(id, 'Unavailable dependency', id + ' · remove this link or restore the record'))
                 .join('') || '<p class="hint">No active records available to link.</p>';
+    $('editRequired').innerHTML += LINK_ACTIVITIES;
     $('editRequiredSearch').value = '';
     filterEditorLinks();
     $('editTemplatesField').hidden = !!owner;
@@ -3627,6 +4552,16 @@ function lines(id) {
 async function saveEditor(ev) {
     ev.preventDefault();
     try {
+        const linksToSave = editorLinks();
+        const unset = linksToSave.conditional.find((l) => !Object.keys(l.when).length);
+        if (unset) {
+            showEditorTab(2);
+            throw new Error(`Choose the tasks or languages for "${unset.title}", or link it Always.`);
+        }
+        if (linksToSave.required.length > 12 || linksToSave.conditional.length > 12) {
+            showEditorTab(2);
+            throw new Error('A style can have at most 12 Always links and 12 Only-when links.');
+        }
         const record = {
             ...parseJson($('editContract').value, {}),
             keyId: $('editKeyId').value.trim() || undefined,
@@ -3637,7 +4572,8 @@ async function saveEditor(ev) {
             title: $('editTitle').value,
             summary: $('editSummary').value,
             content: $('editContent').value,
-            requiredIds: Array.from(document.querySelectorAll('#editRequired input[name="requiredStyle"]:checked')).map((o) => o.value),
+            requiredIds: linksToSave.required,
+            supportingLinks: linksToSave.conditional.map(({ recordId, when }) => ({ recordId, when })),
             useWhen: $('editUseWhen').value,
             alwaysApply: $('editAlwaysApply').checked,
             tags: $('editTags').value
@@ -3673,7 +4609,7 @@ async function saveEditor(ev) {
                 .filter((c) => c.enabled !== c.had);
         if (templateChanges.some((c) => c.enabled) &&
             (record.status !== 'active' || !['preference', 'skill'].includes(record.kind))) {
-            throw new Error('Only active preferences can be added to a project template.');
+            throw new Error('Only active preferences can be added to a project preset.');
         }
         let saved;
         if (editing &&
@@ -3716,6 +4652,7 @@ async function showHistory(id) {
         return;
     }
     const history = await api(`/api/items/${id}/history${record.projectId ? '?projectId=' + encodeURIComponent(record.projectId) : ''}`);
+    $('historyEyebrow').textContent = 'VERSION HISTORY';
     $('historyTitle').textContent = record.title;
     const global = record.sourceStyleId
         ? await api(`/api/items/${record.sourceStyleId}`).catch(() => null)
@@ -3738,6 +4675,12 @@ async function showHistory(id) {
         ? `<details><summary>Compare private preference with global v${global.version} (base ${record.sourceVersion ?? 'unknown'})</summary><h3>Original base</h3><pre>${base ? esc(comparison(base)) : 'Base snapshot unavailable; do not infer what changed.'}</pre><h3>Current global</h3><pre>${esc(comparison(global))}</pre><h3>Current private</h3><pre>${esc(comparison(record))}</pre><p>No automatic rebase is performed. Restore history or edit deliberately after comparing.</p></details>`
         : '';
     const decisions = await api('/api/feedback?status=&recordId=' + encodeURIComponent(id)).catch(() => []);
+    const candidate = record.projectId
+        ? undefined
+        : (await api('/api/catalog-upgrade').catch(() => [])).find((c) => c.id === id);
+    const catalog = candidate
+        ? `<section class="history-catalog"><h3>${candidate.eligible ? 'Catalog update ready' : 'Newer catalog version'}</h3>${catalogCandidateHtml(candidate, false)}</section>`
+        : '';
     const fromInbox = new Set(decisions.map((d) => d.appliedVersion).filter(Boolean));
     const versions = history.map((r) => ({
         at: r.at,
@@ -3749,8 +4692,11 @@ async function showHistory(id) {
         at: d.decidedAt || d.createdAt,
         html: `<li class="tl-event tl-${d.status}"><b>${esc(d.status === 'accepted' ? 'Consent: applied' : 'Feedback: ' + d.status)}</b> <span class="hint">${esc(formatTime(d.decidedAt || d.createdAt))}</span><p>${esc(d.note.slice(0, 140))}</p></li>`,
     }));
+    catalogQueue = [];
+    revisions.classList.toggle('wide', !!candidate);
     $('historyContent').innerHTML =
-        origin +
+        catalog +
+            origin +
             `<ol class="history-timeline">${[...versions, ...events]
                 .sort((x, y) => y.at.localeCompare(x.at))
                 .map((e) => e.html)
@@ -3803,13 +4749,6 @@ async function delegated(ev) {
         return;
     }
     try {
-        if (button.dataset.action === 'library-select-page') {
-            document
-                .querySelectorAll('[data-library-select]')
-                .forEach((input) => librarySelection.add(input.dataset.librarySelect));
-            syncLibrarySelection();
-            return;
-        }
         if (button.dataset.action === 'library-clear') {
             librarySelection.clear();
             syncLibrarySelection();
@@ -3853,7 +4792,7 @@ async function delegated(ev) {
                 toast(`Exported ${bundle.records.length} items, including linked dependencies`);
             }
             finally {
-                syncLibrarySelection();
+                button.disabled = false;
             }
             return;
         }
@@ -3898,6 +4837,7 @@ async function delegated(ev) {
         if (button.dataset.action === 'standards-preview') {
             const preview = await api('/api/standards-migration');
             standardsPreviewFingerprint = preview.fingerprint;
+            $('historyEyebrow').textContent = 'LIBRARY UPDATE';
             $('historyTitle').textContent = 'Review development standards consolidation';
             const changed = preview.items.filter((item) => item.action !== 'keep');
             $('historyContent').innerHTML =
@@ -3939,16 +4879,46 @@ async function delegated(ev) {
             return;
         }
         if (button.dataset.action === 'catalog-preview') {
-            const candidates = await api('/api/catalog-upgrade');
-            $('historyTitle').textContent = 'Review preference catalog updates';
-            $('historyContent').innerHTML =
-                candidates
-                    .map((c) => `<article><h3>${esc(c.title)}</h3><p>${esc(c.reason)}</p><details><summary>Compare content, requirements and procedure bindings</summary><h4>Current</h4><pre>${esc(c.before)}</pre><h4>Proposed</h4><pre>${esc(c.after)}</pre></details>${c.eligible ? `<button class="button" data-catalog-apply="${esc(c.id)}" data-version="${c.version}">Apply this update</button>` : ''}</article>`)
-                    .join('') || '<p>No catalog updates available.</p>';
+            await loadCatalogReview(0);
+            revisions.classList.add('wide');
             revisions.showModal();
             return;
         }
+        if (button.dataset.copyFinding) {
+            const f = reviewFindings[Number(button.dataset.copyFinding)];
+            if (f) {
+                try {
+                    await navigator.clipboard.writeText(findingPrompt(f));
+                    toast('Prompt copied. Paste it into the lead agent in ' + f.project);
+                }
+                catch {
+                    toast('Could not copy. Allow clipboard access and try again.');
+                }
+            }
+            return;
+        }
+        if (button.dataset.unlink) {
+            const select = document.querySelector(`#editRequired select.link-mode[data-link-id="${CSS.escape(button.dataset.unlink)}"]`);
+            if (select) {
+                select.value = '';
+                editorDirty = true;
+                filterEditorLinks();
+            }
+            return;
+        }
+        if (button.dataset.catalogStep) {
+            catalogAt += Number(button.dataset.catalogStep);
+            renderCatalogReview();
+            $('historyContent').scrollIntoView({ block: 'start' });
+            return;
+        }
         if (button.dataset.catalogApply) {
+            const replace = button.dataset.catalogReplace;
+            if (replace !== undefined &&
+                !confirm(`Replace your edited "${replace}" with the catalog version?\n\nThe lines marked − in the diff are removed, including lessons you approved. Your current version stays in history and can be restored from there.`)) {
+                return;
+            }
+            const label = button.textContent;
             button.disabled = true;
             button.textContent = 'Applying…';
             try {
@@ -3957,15 +4927,20 @@ async function delegated(ev) {
                     body: JSON.stringify({
                         id: button.dataset.catalogApply,
                         expectedVersion: Number(button.dataset.version),
+                        ...(replace !== undefined ? { replaceEdits: true } : {}),
                     }),
                 });
                 button.textContent = 'Applied';
                 toast('Updated shared preference; private copies preserved');
                 await refresh();
+                void libraryNotices();
+                if (catalogQueue.length) {
+                    await loadCatalogReview(catalogAt);
+                }
             }
             catch (e) {
                 button.disabled = false;
-                button.textContent = 'Apply this update';
+                button.textContent = label;
                 const error = document.createElement('p');
                 error.setAttribute('role', 'alert');
                 error.textContent = e instanceof Error ? e.message : String(e);
@@ -4070,6 +5045,10 @@ async function delegated(ev) {
             $('domainName').focus();
             return;
         }
+        if (button.dataset.action === 'service-new') {
+            void openServiceDialog();
+            return;
+        }
         if (button.dataset.action === 'templates-open') {
             templatesList();
             $('templatesDialog').showModal();
@@ -4090,10 +5069,10 @@ async function delegated(ev) {
         if (button.dataset.templateDelete) {
             const t = templates().find((t) => t.id === button.dataset.templateDelete);
             if (t &&
-                confirm(`Delete the template "${t.name}"? Projects already created from it don't change.`)) {
+                confirm(`Delete the preset "${t.name}"? Projects already created from it don't change.`)) {
                 await api(`/api/project-templates/${t.id}`, { method: 'DELETE' });
                 summary = await api('/api/summary');
-                toast('Template deleted');
+                toast('Preset deleted');
                 templatesList();
             }
             return;
@@ -4455,6 +5434,7 @@ async function delegated(ev) {
                         mode: $('learnMode').value,
                         retentionDays: Number($('learnRetention').value),
                         pausedProjects: Array.from(document.querySelectorAll('[data-learn-pause]:checked')).map((i) => i.dataset.learnPause),
+                        explicitProjects: Array.from(document.querySelectorAll('[data-learn-explicit]:checked')).map((i) => i.dataset.learnExplicit),
                         autoConsolidate: $('learnAuto').checked,
                         autoProjects: $('learnAutoProjects').checked,
                         agent: $('learnAgent').value,
@@ -4550,23 +5530,80 @@ async function delegated(ev) {
         toast(e instanceof Error ? e.message : String(e));
     }
 }
-function closeLibraryActions(returnFocus = false) {
-    document.querySelectorAll('.library-actions[open]').forEach((menu) => {
-        menu.open = false;
-        if (returnFocus) {
-            menu.querySelector('summary')?.focus();
-        }
-    });
-}
-document.addEventListener('click', (ev) => {
-    const target = ev.target;
-    if (!target.closest?.('.library-actions') || target.closest?.('.library-actions button')) {
-        closeLibraryActions(!!target.closest?.('.library-actions button'));
-    }
-});
 document.addEventListener('click', delegated);
+document.addEventListener('submit', (ev) => {
+    const form = ev.target;
+    if (form.dataset?.closeStaleForm) {
+        ev.preventDefault();
+        const days = Number(new FormData(form).get('days')) || 7;
+        const before = new Date(Date.now() - days * 864e5).toISOString();
+        const old = reviewFindings.filter((f) => f.at < before);
+        const span = `${days} day${days === 1 ? '' : 's'}`;
+        if (!old.length) {
+            toast(`No open finding is older than ${span}`);
+            return;
+        }
+        if (confirm(`Close ${old.length} finding${old.length === 1 ? '' : 's'} older than ${span} as stale? Each is recorded as your decision; a later failing review of the same task opens it again.`)) {
+            recordFindingDecision(old, 'stale', '').catch((e) => toast(e instanceof Error ? e.message : String(e)));
+        }
+        return;
+    }
+    if (!form.dataset?.decideTask) {
+        return;
+    }
+    ev.preventDefault();
+    const data = new FormData(form);
+    const chosen = data
+        .getAll('finding')
+        .map((i) => reviewFindings[Number(i)])
+        .filter(Boolean);
+    const decision = String(data.get('decision')), reason = String(data.get('reason') || '').trim();
+    if (!chosen.length) {
+        toast('Tick at least one finding to decide on');
+        return;
+    }
+    if (!reason && decision !== 'fixed') {
+        toast('Give a reason for this decision');
+        form.elements.namedItem('reason').focus();
+        return;
+    }
+    const submit = form.querySelector('button');
+    submit.disabled = true;
+    recordFindingDecision(chosen, decision, reason).catch((e) => {
+        submit.disabled = false;
+        toast(e instanceof Error ? e.message : String(e));
+    });
+});
+document.addEventListener('toggle', (ev) => {
+    const details = ev.target;
+    const runId = details.dataset?.reviewRun;
+    if (!details.open || !runId || details.dataset.loaded) {
+        return;
+    }
+    details.dataset.loaded = '1';
+    const body = details.querySelector('.check-review-body');
+    api(`/api/trace?runId=${encodeURIComponent(runId)}&limit=200`)
+        .then((events) => {
+        body.innerHTML = reviewDetailHtml(events, details.dataset.reviewAt || '', runId);
+    })
+        .catch((e) => {
+        delete details.dataset.loaded;
+        body.innerHTML = `<p class="bad" role="alert">Could not load the review: ${esc(e instanceof Error ? e.message : String(e))}</p>`;
+    });
+}, true);
 document.addEventListener('change', (ev) => {
     const input = ev.target;
+    if (input.id === 'librarySelectAll') {
+        document.querySelectorAll('[data-library-select]').forEach((box) => {
+            if (input.checked) {
+                librarySelection.add(box.dataset.librarySelect);
+            }
+            else {
+                librarySelection.delete(box.dataset.librarySelect);
+            }
+        });
+        syncLibrarySelection();
+    }
     if (input.dataset.librarySelect) {
         if (input.checked) {
             librarySelection.add(input.dataset.librarySelect);
@@ -4634,6 +5671,11 @@ $('editForm').addEventListener('input', (event) => {
 });
 $('editRequiredSearch').addEventListener('input', filterEditorLinks);
 $('editRequired').addEventListener('change', filterEditorLinks);
+$('editRequired').addEventListener('input', (event) => {
+    if (event.target.matches('[data-when]')) {
+        linkSummary();
+    }
+});
 document
     .querySelectorAll('#editor [data-editor-tab]')
     .forEach((button, index) => {
@@ -4664,9 +5706,8 @@ editor.addEventListener('cancel', (ev) => {
 });
 $('closeRevisions').addEventListener('click', () => revisions.close());
 revisions.addEventListener('close', () => {
-    if ($('historyTitle').textContent === 'Review development standards consolidation') {
-        document.querySelector('.library-actions > summary')?.focus();
-    }
+    revisions.classList.remove('wide');
+    catalogQueue = [];
 });
 $('closeHelp').addEventListener('click', () => $('helpDialog').close());
 $('domainName').addEventListener('input', () => {
@@ -4781,7 +5822,7 @@ async function readRoute() {
     libraryMode = params.get('mode') === 'map' ? 'map' : 'table';
     page = Math.max(1, Math.min(10000, Number(params.get('page')) || 1));
     const tab = params.get('tab') || '';
-    projectTab = ['map', 'personal', 'gaps', 'activity', 'setup'].includes(tab)
+    projectTab = ['map', 'personal', 'lessons', 'gaps', 'activity', 'hardening', 'setup'].includes(tab)
         ? tab
         : 'styles';
     if (active === 'effectiveness') {

@@ -6,7 +6,10 @@ import {join, resolve} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {BrainDB} from '../src/core/database.ts';
 import {seed} from '../src/styles/seed.ts';
+import {seedGlobalStyles} from '../src/styles/global-style-seed.ts';
 import {
+  alwaysApplyRecords,
+  gateReason,
   inlineStyles,
   instructionRefreshContext,
   simulateHook,
@@ -14,6 +17,7 @@ import {
 } from '../src/agents/hooks.ts';
 import {manageHookConfig} from '../src/agents/hook-install.ts';
 import {pathToFileURL} from 'node:url';
+import {linkFolder} from './fixtures/link.ts';
 
 type HookGroup = {hooks: Array<{statusMessage?: string; command?: string}>};
 
@@ -168,7 +172,12 @@ test('hook installer preserves other settings, is idempotent, and removes only i
         1,
       );
       assert.equal(data.hooks.UserPromptSubmit.length, 1);
-      assert.equal(!!data.hooks.PreToolUse, agent === 'claude', 'edit gate is Claude-only');
+      // Both get the hardening guard; only Claude's matcher includes the edit tools of its style gate.
+      assert.equal(
+        data.hooks.PreToolUse[0].matcher,
+        agent === 'claude' ? 'Edit|Write|MultiEdit|NotebookEdit|Bash' : 'Bash|apply_patch',
+      );
+      assert.equal(data.hooks.Stop.length, 1, 'hardening done gate');
       const tool = data.hooks.PostToolUse[0];
       assert.match(tool.matcher, /apply_patch\|mcp__personal-brain__/);
       assert.equal(tool.hooks[0].additionalContextLimit, undefined);
@@ -207,22 +216,33 @@ test('hook installer preserves other settings, is idempotent, and removes only i
 test('real hook CLI reads JSON stdin and outputs host hook format', () => {
   const dir = mkdtempSync(join(tmpdir(), 'pb-actual-hook-'));
   try {
+    const prompt = 'Plan the release and write the security review';
+    const hook = (phase: string) =>
+      spawnSync(
+        process.execPath,
+        [resolve('scripts/run.mjs'), resolve('src/cli.ts'), 'hook', 'codex', phase],
+        {
+          cwd: dir,
+          env: {...process.env, PB_HOME: dir, PB_PROJECT_ID: ''},
+          input: JSON.stringify({hook_event_name: 'UserPromptSubmit', prompt}),
+          encoding: 'utf8',
+        },
+      );
     const db = new BrainDB(join(dir, 'brain.sqlite'));
     seed(db);
-    db.close();
-    const out = spawnSync(
-      process.execPath,
-      [resolve('scripts/run.mjs'), resolve('src/cli.ts'), 'hook', 'codex', 'prompt'],
-      {
-        cwd: dir,
-        env: {...process.env, PB_HOME: dir},
-        input: JSON.stringify({
-          hook_event_name: 'UserPromptSubmit',
-          prompt: 'Plan the release and write the security review',
-        }),
-        encoding: 'utf8',
-      },
+    // An unregistered folder gets no styles: one notice at session start, then silence.
+    assert.match(
+      JSON.parse(hook('session').stdout).hookSpecificOutput.additionalContext,
+      /not registered/,
     );
+    assert.equal(hook('prompt').stdout, '');
+    linkFolder(
+      db,
+      dir,
+      db.discover(prompt, undefined, 3).map((m) => m.id),
+    );
+    db.close();
+    const out = hook('prompt');
     assert.equal(out.status, 0, out.stderr);
     const result = JSON.parse(out.stdout);
     assert.equal(result.hookSpecificOutput.hookEventName, 'UserPromptSubmit');
@@ -236,6 +256,9 @@ test('real hook CLI reads JSON stdin and outputs host hook format', () => {
 test('tool hook records edits and style loads per session, ignoring other tools', () => {
   const dir = mkdtempSync(join(tmpdir(), 'pb-tool-hook-'));
   try {
+    const setup = new BrainDB(join(dir, 'brain.sqlite'));
+    linkFolder(setup, dir);
+    setup.close();
     const run = (agent: string, tool_name: string, session_id = 'w1') =>
       spawnSync(
         process.execPath,
@@ -286,6 +309,7 @@ test('real hook processes persist refresh state and warn when scope is unavailab
   const db = new BrainDB(join(dir, 'brain.sqlite'));
   try {
     seed(db);
+    linkFolder(db, dir, [db.scopedRecords()[0].id]);
     const invoke = (agent: string, phase: string, projectId = '') => {
       const result = spawnSync(
         process.execPath,
@@ -601,6 +625,10 @@ test('always-apply styles reach Claude at session start and gate edits until loa
     const record = db.scopedRecords().find((r) => r.kind === 'preference')!;
     db.update(record.id, {...record, alwaysApply: true}, record.version);
     assert.equal(db.get(record.id)!.alwaysApply, true);
+    const matched = db.discover('Plan the release and write the security review', undefined, 10);
+    linkFolder(db, dir, [
+      ...new Set([record.id, ...matched.filter((m) => m.kind === 'preference').map((m) => m.id)]),
+    ]);
     const invoke = (phase: string, extra: Record<string, unknown> = {}) => {
       const result = spawnSync(
         process.execPath,
@@ -656,6 +684,39 @@ test('always-apply styles reach Claude at session start and gate edits until loa
     const changed = db.get(record.id)!;
     db.update(record.id, {...changed, content: changed.content + '\nv2'}, changed.version);
     assert.match(invoke('prompt', {prompt: 'ok'}), /ALWAYS APPLY/, 'resent on a new version');
+    // A load of the old version no longer counts.
+    const stale = invoke('gate', {tool_name: 'Edit'});
+    assert.ok(denied(stale));
+    assert.match(stale, /changed since you loaded it/);
+    // Codex is gated too, and a load in Personal Brain's MCP log under its threadId counts.
+    const codex = (phase: string, extra: Record<string, unknown> = {}) =>
+      spawnSync(
+        process.execPath,
+        [resolve('scripts/run.mjs'), resolve('src/cli.ts'), 'hook', 'codex', phase],
+        {
+          cwd: dir,
+          env: {...process.env, PB_HOME: dir, PB_PROJECT_ID: ''},
+          input: JSON.stringify({session_id: 'c1', cwd: dir, ...extra}),
+          encoding: 'utf8',
+        },
+      ).stdout.trim();
+    const codexGate = codex('gate', {tool_name: 'apply_patch', tool_input: {command: 'x'}});
+    assert.ok(denied(codexGate), 'codex edits wait for the styles');
+    assert.match(
+      JSON.parse(codexGate).hookSpecificOutput.permissionDecisionReason,
+      /threadId "c1"/,
+    );
+    const current = db.get(record.id)!;
+    db.trace({
+      agent: 'codex',
+      channel: 'mcp',
+      runId: 'codex:c1',
+      eventType: 'mcp.brain_get',
+      outcome: 'success',
+      recordIds: [record.id],
+      recordVersions: {[record.id]: current.version},
+    });
+    assert.equal(codex('gate', {tool_name: 'apply_patch', tool_input: {command: 'x'}}), '');
   } finally {
     db.close();
     rmSync(dir, {recursive: true, force: true});
@@ -674,6 +735,37 @@ test('unchecking always apply clears it; partial updates keep it', () => {
     const off = db.update(r.id, {...kept, alwaysApply: false}, kept.version);
     assert.equal(db.get(off.id)!.alwaysApply, undefined);
     assert.throws(() => db.update(r.id, {...off, alwaysApply: 'yes'}, off.version), /Always apply/);
+  } finally {
+    db.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('an agent roles playbook reaches and gates only its lead agent, never the workers of the other kind', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pb-lead-'));
+  const db = new BrainDB(join(dir, 'brain.sqlite'));
+  try {
+    seedGlobalStyles(db);
+    const style = (key: string) => db.list({limit: 300}).find((r) => r.keyId === key)!;
+    for (const [lead, key] of [
+      ['claude', 'agent-roles-claude-lead-codex-worker'],
+      ['codex', 'agent-roles-codex-lead-claude-worker'],
+    ] as const) {
+      const p = db.saveProject({
+        name: key,
+        description: '',
+        assignments: [{recordId: style(key).id, override: null}],
+      });
+      const worker = lead === 'claude' ? 'codex' : 'claude';
+      assert.ok(
+        alwaysApplyRecords(db, p.id, lead).some((r) => r.keyId === key),
+        lead,
+      );
+      assert.ok(!alwaysApplyRecords(db, p.id, worker).some((r) => r.keyId === key), worker);
+      // The lead is gated until it loads its playbook; a worker of the other kind is not.
+      assert.match(gateReason(db, `${lead}:s1`, p.id) || '', new RegExp(style(key).id));
+      assert.equal(gateReason(db, `${worker}:s1`, p.id), null);
+    }
   } finally {
     db.close();
     rmSync(dir, {recursive: true, force: true});

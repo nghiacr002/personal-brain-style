@@ -3,59 +3,18 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 
-test('library overflow actions close and restore trigger focus on Escape', () => {
-  const events = {};
-  let focused = false;
-  const menu = {
-    open: true,
-    querySelector() {
-      return {
-        focus() {
-          focused = true;
-        },
-      };
-    },
-  };
-  const context = vm.createContext({
-    document: {
-      getElementById() {
-        return {addEventListener() {}};
-      },
-      addEventListener(name, fn) {
-        (events[name] ||= []).push(fn);
-      },
-      querySelectorAll(q) {
-        return q === '.library-actions[open]' && menu.open ? [menu] : [];
-      },
-    },
-    setTimeout,
-    clearTimeout,
-    console,
-  });
-  const source = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-  vm.runInContext(source, context);
-  events.keydown.forEach((fn) =>
-    fn({
-      key: 'Escape',
-      target: {
-        closest() {
-          return null;
-        },
-      },
-      preventDefault() {},
-    }),
-  );
-  assert.equal(menu.open, false);
-  assert.equal(focused, true);
+test('library has no overflow menu: import is a visible button and export lives in the selection bar', () => {
   const markup = readFileSync(new URL('../web/app.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(markup, /library-actions/);
   assert.match(
     markup,
-    /<details class="library-actions"><summary[^>]*aria-label="Library actions"[^>]*>…<\/summary>/,
+    /data-action="library-import"[^>]*>Import…<\/button><button class="button primary" data-action="add">/,
   );
   assert.match(
     markup,
-    /<div class="library-actions-panel">.*data-action="library-export".*data-action="library-import".*<\/details><button class="button primary" data-action="add">/,
+    /<div id="selectionBar" class="selection-bar" hidden>.*data-action="library-export">Export<\/button>.*data-action="library-clear"/,
   );
+  assert.match(markup, /id="librarySelectAll"/);
 });
 
 test('library multi-selection persists across visible pages and import sends only checked items', async () => {
@@ -98,18 +57,15 @@ test('library multi-selection persists across visible pages and import sends onl
   });
   vm.runInContext(readFileSync(new URL('../public/app.js', import.meta.url), 'utf8'), context);
   await new Promise((resolve) => setImmediate(resolve));
-  await vm.runInContext(
-    'delegated({target:{closest(){return {dataset:{action:"library-select-page"}}}}})',
-    context,
-  );
+  const selectAll = (checked) =>
+    events.change.forEach((fn) => fn({target: {id: 'librarySelectAll', dataset: {}, checked}}));
+  selectAll(true);
   assert.equal(visible[0].checked, true);
   visible = [{dataset: {librarySelect: 'b'}, checked: false}];
-  await vm.runInContext(
-    'delegated({target:{closest(){return {dataset:{action:"library-select-page"}}}}})',
-    context,
-  );
+  selectAll(true);
   assert.equal(vm.runInContext('librarySelection.size', context), 2);
-  assert.equal(element('libraryExport').textContent, 'Export selected (2)');
+  assert.equal(element('selectionCount').textContent, '2 selected');
+  assert.equal(element('selectionBar').hidden, false);
   events.change.forEach((fn) => fn({target: {dataset: {librarySelect: 'a'}, checked: false}}));
   assert.equal(vm.runInContext('librarySelection.size', context), 1);
   context.capture = (path, options) => {
@@ -678,9 +634,15 @@ test('dependency map includes transitive context, labels arrows, escapes titles 
   assert.equal(element('editor').open, true);
   assert.equal(element('editRequiredSearch').focused, true);
   assert.equal(element('editPanel2').hidden, false);
-  assert.match(element('editRequired').innerHTML, /value="tech" checked/);
+  assert.match(
+    element('editRequired').innerHTML,
+    /data-link-id="tech"[^>]*>(?:(?!<\/select>).)*value="required" selected/,
+  );
   vm.runInContext('items[0].requiredIds=["gone"];openEditor(items[0]);', context);
-  assert.match(element('editRequired').innerHTML, /value="gone" checked/);
+  assert.match(
+    element('editRequired').innerHTML,
+    /data-link-id="gone"[^>]*>(?:(?!<\/select>).)*value="required" selected/,
+  );
   assert.match(vm.runInContext('dependencyMap([items[0]])', context), /Unavailable dependency/);
   vm.runInContext('items[0].requiredIds=["tech"];items[1].requiredIds=["drawing"];', context);
   assert.ok(vm.runInContext('dependencyMap([items[0]])', context).includes('2 styles shown'));
@@ -767,7 +729,7 @@ test('project selection keeps card positions and override drafts, and prevents s
   assert.equal(chosen.details.hidden, false);
 });
 
-test('dependency checkbox values are saved through the record API', async () => {
+test('Always and Only-when link choices are saved through the record API', async () => {
   const elements = new Map();
   let payload;
   const element = (id) => {
@@ -789,7 +751,26 @@ test('dependency checkbox values are saved through the record API', async () => 
       getElementById: element,
       addEventListener() {},
       querySelectorAll(q) {
-        return q.includes('requiredStyle') ? [{value: 'thinking'}, {value: 'technology'}] : [];
+        const row = (id, mode, when = {}) => ({
+          dataset: {when: '{}'},
+          querySelector(selector) {
+            if (selector.includes('link-mode')) {
+              return {value: mode, dataset: {linkId: id}};
+            }
+            if (selector.includes('data-when')) {
+              const key = selector.includes('activities') ? 'activities' : 'languages';
+              return {value: (when[key] || []).join(', ')};
+            }
+            return selector === 'strong' ? {textContent: id} : {hidden: false};
+          },
+        });
+        return q.includes('dependency-choice')
+          ? [
+              row('thinking', 'required'),
+              row('technology', 'required'),
+              row('drawio', 'conditional', {activities: ['design'], languages: ['typescript']}),
+            ]
+          : [];
       },
     },
     setTimeout() {},
@@ -817,6 +798,9 @@ test('dependency checkbox values are saved through the record API', async () => 
   element('editTags').value = 'diagram, boundaries';
   await vm.runInContext('active="preference";saveEditor({preventDefault(){}})', context);
   assert.deepEqual(payload.requiredIds, ['thinking', 'technology']);
+  assert.deepEqual(payload.supportingLinks, [
+    {recordId: 'drawio', when: {activities: ['design'], languages: ['typescript']}},
+  ]);
   assert.equal(payload.useWhen, 'Drawing service boundaries');
   assert.deepEqual(payload.tags, ['diagram', 'boundaries']);
   const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
@@ -1951,14 +1935,23 @@ test('editor tabs preserve drafts and linked-style search preserves checked sele
       this.focused = true;
     },
   }));
+  // Each row chooses No link, Always or Only when….
   const rows = [
-    {textContent: 'Mermaid Diagrams', checked: false},
-    {textContent: 'Review Quality', checked: true},
+    {textContent: 'Mermaid Diagrams', mode: '', id: 'mermaid'},
+    {textContent: 'Review Quality', mode: 'required', id: 'review'},
   ].map((r) => ({
     ...r,
     hidden: false,
-    querySelector() {
-      return {checked: this.checked};
+    dataset: {when: '{}'},
+    when: {hidden: true},
+    querySelector(selector) {
+      if (selector.includes('link-mode')) {
+        return {value: this.mode, dataset: {linkId: this.id}};
+      }
+      if (selector === '.link-when') {
+        return this.when;
+      }
+      return selector === 'strong' ? {textContent: this.textContent} : {value: ''};
     },
   }));
   const context = vm.createContext({
@@ -1987,8 +1980,11 @@ test('editor tabs preserve drafts and linked-style search preserves checked sele
   element('editRequiredSearch').listeners.input();
   assert.equal(rows[0].hidden, false);
   assert.equal(rows[1].hidden, true);
-  assert.equal(rows[1].checked, true);
-  assert.match(element('editRequiredCount').textContent, /1 matching styles · 1 selected/);
+  assert.equal(rows[1].mode, 'required', 'a hidden row keeps its link');
+  assert.match(
+    element('editRequiredCount').textContent,
+    /1 matching styles · 1 always · 0 only when/,
+  );
   element('editRequiredSearch').value = 'no match';
   element('editRequiredSearch').listeners.input();
   assert.ok(rows.every((r) => r.hidden));
@@ -2408,21 +2404,6 @@ test('Apply confirms conflicts and dropped statements, then retries once each', 
   await assert.rejects(vm.runInContext(`decideInboxItem('f1', 'accept')`, context), /conflicting/);
 });
 
-test('Learning shows how styles hold up in agent reviews, failing styles flagged', () => {
-  const {context} = inboxContext(() => []);
-  const html = vm.runInContext(
-    `styleChecksCard([{id:'r1', title:'UI <b>', version:4, passed:2, failed:1, agents:{codex:{passed:0, failed:1}, claude:{passed:2, failed:0}, unknown:{passed:0, failed:0}}}])`,
-    context,
-  );
-  assert.match(html, /How your styles hold up/);
-  assert.match(
-    html,
-    /data-edit="r1">UI &lt;b&gt;<\/button> <small class="hint">v4<\/small><\/td><td class="num" data-label="Passed">2<\/td><td class="num" data-label="Failed"><span class="bad">1<\/span>/,
-  );
-  assert.match(html, /Codex 0✓ <span class="bad">1✗<\/span> · Claude 2✓ · earlier reviews 0✓/);
-  assert.equal(vm.runInContext('styleChecksCard([])', context), '');
-});
-
 test('Clone project asks for a name, cancels cleanly, and opens the copy', async () => {
   const {context} = inboxContext(() => []);
   vm.runInContext(
@@ -2486,11 +2467,15 @@ test('Effectiveness shows pass rate with vs without styles and flags weeks witho
     `benchSummary(${JSON.stringify(run)}, [{id:'t', title:'Note', projectId:'p', prompt:'x', checks:[]}])`,
     context,
   );
+  assert.match(html, /<strong>Note<\/strong>/);
+  assert.match(html, /value="75"[^>]*><\/meter><b>75%<\/b>/);
+  assert.match(html, /value="25"[^>]*><\/meter><b>25%<\/b>/);
+  assert.match(html, /<b class="good">\+50 pts<\/b>/);
+  // A missed check reads as words, with each side's result.
   assert.match(
     html,
-    /Note<\/td><td class="num" data-label="With styles">75%<\/td><td class="num" data-label="Without">25%<\/td><td class="num" data-label="Difference"><b class="good">\+50 pts<\/b>/,
+    /Leaves out<\/span> <code>TODO<\/code><\/td><td data-label="With styles"><span class="bad">Missed<\/span><\/td><td data-label="Without"><span class="good">Passed<\/span>/,
   );
-  assert.match(html, /<code>absent: TODO<\/code>/);
   const weeks = vm.runInContext(
     `weeksTable([{week:'2026-45', prompts:10, sessions:2, corrections:null, recordedPrompts:0, lessons:0, repeats:0}, {week:'2026-46', prompts:10, sessions:2, corrections:2, recordedPrompts:8, lessons:3, repeats:1}])`,
     context,
@@ -2527,7 +2512,20 @@ test('Overview lists what needs a decision, problems first, and survives failed 
       ...inboxHealth,
       pending: 2,
       oldestPendingDays: 9,
-      styleChecks: [{id: 's', title: 'UI', version: 2, passed: 1, failed: 1, agents: {}}],
+      styleChecks: [
+        {
+          id: 's',
+          title: 'UI',
+          version: 2,
+          passed: 1,
+          failed: 2,
+          agents: {},
+          requirements: [
+            {id: 'a', label: 'A', passed: 0, failed: 1, open: true, decision: false},
+            {id: 'b', label: 'B', passed: 1, failed: 1, open: false, decision: false},
+          ],
+        },
+      ],
       staleExports: [{path: 'AGENTS.md', project: 'A', projectId: 'p'}],
       projects: {state: 'watching'},
     },
@@ -2549,7 +2547,7 @@ test('Overview lists what needs a decision, problems first, and survives failed 
     'waiting for your OK, oldest 9 days',
     'Claude hooks are out of date',
     'Codex loaded your styles in only 1 of 6',
-    '1 style failed requirements',
+    '1 style requirement still failing',
     '1 exported rule file is older',
   ].map((text) => html.indexOf(text));
   assert.ok(
@@ -2635,4 +2633,152 @@ test('Proposed changes filter by the styles a change edits or the project it was
     html,
     /<optgroup label="Learned from"><option value="from:b" selected>Beta \(1\)<\/option><\/optgroup>/,
   );
+});
+
+test('catalog review shows one update at a time with previous and next, apply in the bar', () => {
+  const {context, element} = inboxContext(() => []);
+  const c = (id, eligible) => ({
+    id,
+    version: 3,
+    title: 'Style ' + id,
+    eligible,
+    reason: '',
+    before: '{"content":"a"}',
+    after: '{"content":"b"}',
+  });
+  context.queue = [c('ready', true), c('edited', false)];
+  vm.runInContext('catalogQueue = queue; catalogAt = 0; renderCatalogReview()', context);
+  let html = element('historyContent').innerHTML;
+  assert.match(html, /<b>1 of 2<\/b> · 1 ready to apply, 1 edited by you/);
+  assert.match(html, /data-catalog-step="-1" disabled/);
+  assert.match(
+    html,
+    /review-pager-actions"><button class="button primary small" data-catalog-apply="ready"/,
+  );
+  assert.equal(html.match(/data-catalog-apply=/g).length, 1, 'apply appears once, in the bar');
+  assert.doesNotMatch(html, /Style edited/);
+  vm.runInContext('catalogAt = 5; renderCatalogReview()', context);
+  html = element('historyContent').innerHTML;
+  assert.match(html, /<b>2 of 2<\/b>/, 'position is clamped');
+  assert.match(html, /data-catalog-step="1" disabled/);
+  assert.match(
+    html,
+    /review-pager-actions"><button class="button ghost small" data-catalog-apply="edited" data-version="3" data-catalog-replace="Style edited">Replace with catalog version/,
+    'an edited style can be replaced on purpose',
+  );
+});
+
+test('a finding opens its full review in place: task, verdict, scored requirements, then the session link', () => {
+  const {context} = inboxContext(() => []);
+  const report = {
+    task: 'Review of WLE',
+    workItem: 'WLE',
+    status: 'fail',
+    results: [
+      {label: 'Passes <tests>', style: 'GDS', status: 'pass', note: 'ok'},
+      {label: 'Keeps data', style: 'GDS', status: 'fail', note: 'Retry loses a row'},
+      {label: 'Unclaimed', style: 'GDS', status: 'advisory'},
+    ],
+  };
+  context.events = [
+    {eventType: 'hook.prompt.context', occurredAt: '2026-11-26T05:37:00.000Z', agent: 'codex'},
+    {
+      eventType: 'compliance.review',
+      occurredAt: '2026-11-26T05:45:00.000Z',
+      agent: 'codex',
+      metadata: {complianceReport: JSON.stringify(report)},
+    },
+  ];
+  const html = vm.runInContext(
+    'reviewDetailHtml(events, "2026-11-26T05:45:00.000Z", "codex:1")',
+    context,
+  );
+  assert.match(
+    html,
+    /Task:<\/b> Review of WLE · <b>ID:<\/b> WLE · <b>Verdict:<\/b> <span class="bad">Failed/,
+  );
+  assert.ok(html.indexOf('Keeps data') < html.indexOf('Passes &lt;tests&gt;'), 'failures first');
+  assert.match(html, /Retry loses a row/);
+  assert.doesNotMatch(html, /Unclaimed/);
+  assert.match(html, /1 more criteria were not scored or did not apply/);
+  assert.match(html, /Session: 2 events/);
+  assert.match(html, /href="#\/trace\?runId=codex%3A1">Open full session in Trace/);
+  assert.match(vm.runInContext('reviewDetailHtml([], "", "x")', context), /no longer in the trace/);
+});
+
+test('review follow-ups group findings into one row per task, worst first, with prompt and decision', () => {
+  const {context} = inboxContext(() => []);
+  const item = (workItem, note, failures, at = '2026-11-25T10:00:00.000Z') => ({
+    note,
+    at,
+    agent: 'codex',
+    runId: 'run ' + workItem,
+    project: 'AECV2',
+    projectId: 'p1',
+    workItem,
+    failures,
+  });
+  const req = (id, label, items, decision = false) => ({
+    id,
+    label,
+    passed: 0,
+    failed: items.length,
+    open: true,
+    decision,
+    openItems: items,
+  });
+  const html = vm.runInContext(
+    `styleChecksCard([{id:'s1', title:'GDS <b>', version:5, passed:0, failed:4, open:2, fixed:1, agents:{}, requirements:${JSON.stringify(
+      [
+        req('review-1', 'Keeps data', [
+          item('WST', 'Ledger gap', 1, '2026-11-26T06:00:00.000Z'),
+          item('WI', 'Policy drop', 2),
+        ]),
+        req('review-2', 'Secure config', [item('WST', 'Queue access', 1)]),
+        req('review-3', 'Rename', [item('WD', 'Pending user decision on the rename', 1)], true),
+      ],
+    )}}])`,
+    context,
+  );
+  const order = ['data-task="p1|WD"', 'data-task="p1|WI"', 'data-task="p1|WST"'].map((t) =>
+    html.indexOf(t),
+  );
+  assert.ok(
+    order.every((n, i) => n > 0 && (i === 0 || n > order[i - 1])),
+    'needs you, then failed again, then not re-checked',
+  );
+  assert.match(html, /1 needs you.*1 failed again.*1 not re-checked.*3 tasks · 4 open findings/);
+  assert.match(
+    html,
+    /data-task="p1\|WST"><summary><span class="task-id">WST<\/span><span class="task-project">AECV2<\/span><span class="task-count">2 findings<\/span><span class="state-pill warn">Not re-checked/,
+  );
+  assert.match(
+    html,
+    /<li><label class="finding-pick"><input type="checkbox" name="finding" value="\d+" checked form="decide-\d+"/,
+  );
+  assert.match(
+    html,
+    /<form class="decide-form" id="decide-\d+" data-decide-task="\d+">.*<option value="accepted">Accept the risk/,
+  );
+  assert.match(html, /failed 2 times/);
+  assert.match(html, /data-close-stale-form="1">.*<option value="7" selected>7 days/);
+  assert.match(
+    html,
+    /<td data-label="Style"><button class="link-btn" data-edit="s1">GDS &lt;b&gt;/,
+  );
+  const wst = vm.runInContext('reviewFindings.findIndex((f) => f.workItem === "WST")', context);
+  const prompt = vm.runInContext(`findingPrompt(reviewFindings[${wst}])`, context);
+  assert.match(prompt, /2 review findings open for task WST in AECV2/);
+  assert.match(prompt, /Keeps data .*Ledger gap/);
+  assert.match(prompt, /Secure config .*Queue access/);
+  assert.doesNotMatch(prompt, /Policy drop/, 'other tasks are left out');
+  assert.match(prompt, /brain_review with workItem "WST"/);
+  const clear = vm.runInContext(
+    `styleChecksCard([{id:'r2', title:'Git', version:2, passed:9, failed:3, open:0, fixed:2, agents:{}, requirements:[]}])`,
+    context,
+  );
+  assert.match(clear, /Nothing open/);
+  assert.equal(vm.runInContext('styleChecksCard([])', context), '');
+  const app = readFileSync(new URL('../web/app.ts', import.meta.url), 'utf8');
+  assert.match(app, /\['checks', 'Review follow-ups'\]/);
 });

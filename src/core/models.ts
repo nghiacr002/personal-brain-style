@@ -1,5 +1,8 @@
 export const KINDS = ['preference', 'skill', 'example', 'review', 'tool'] as const;
 export type Kind = (typeof KINDS)[number];
+/** Project lessons are project-only styles tagged with their type and listed at session start. */
+export const LESSON_TYPES = ['pitfall', 'term'] as const;
+export type LessonType = (typeof LESSON_TYPES)[number];
 export type Status = 'active' | 'draft' | 'archived';
 export const DOMAINS = [
   'general',
@@ -15,6 +18,8 @@ export const DOMAINS = [
   'tools',
 ] as const;
 export type Domain = string;
+/** "My Behavior": where anything saved without a capability goes. */
+export const DEFAULT_DOMAIN = 'general';
 export type TestRule = {
   type: 'contains' | 'not_contains' | 'max_length' | 'min_length';
   value: string | number;
@@ -59,7 +64,64 @@ export type TaskContext = {
   targets?: string[];
   preferences?: PreferenceValue[];
 };
+/** A code pattern's checks. Exactly one kind per rule; see docs/HARDENING.md. */
+export type PatternCheck =
+  | {path: {allow?: string[]; deny?: string[]; name?: string}}
+  | {imports: {forbid: string[]; allow?: string[]; sameSlice?: string}}
+  | {semgrep: {rule: string}}
+  | {command: {run: string; script?: string; sha256?: string}}
+  | {review: {questions: string[]}};
+export type PatternRule = {
+  id: string;
+  tell: string;
+  applies_to?: string[];
+  severity: 'block' | 'warn';
+  check: PatternCheck;
+};
+/** Rule pack carried by a record in the Code patterns capability; keyId is the pattern id. */
+export type PatternSpec = {
+  group: 'architecture' | 'add-on';
+  /** Named paths used as {name} or {name.key} in globs; projects and structure links override them. */
+  settings?: Record<string, string | Record<string, string>>;
+  rules: PatternRule[];
+  requires?: string[];
+  conflictsWith?: string[];
+  structureLinks?: Array<{
+    languages: string[];
+    style?: string;
+    settings: Record<string, string | Record<string, string>>;
+  }>;
+  referenceSlice?: string;
+};
+export const PATTERN_DOMAIN = 'code-patterns';
+/**
+ * A code template's scaffold (on a Template record). feature: a new feature or module folder;
+ * operation: a new operation inside an existing feature (the feature's closest sibling wins over
+ * these files); starter: a new service repository. Placeholders: {{pb:name}} kebab-case,
+ * {{pb:Name}} PascalCase, {{pb:nameCamel}}, {{pb:name_snake}}, {{pb:NAME_SNAKE}}; paths may also
+ * use the code pattern's settings such as {features}.
+ */
+export type ScaffoldSpec = {
+  mode: 'feature' | 'operation' | 'starter';
+  appliesTo?: {patterns?: string[]; languages?: string[]};
+  /** Where files go: e.g. {features}/{{pb:name}} (feature) or the feature folder (operation). */
+  root?: string;
+  /** Used when a pattern setting is a glob with no matching folder yet. */
+  defaults?: Record<string, string>;
+  files?: Array<{path: string; content: string}>;
+  /** Places that usually change too (operation), as instructions. */
+  touch?: string[];
+  next?: string[];
+  /** starter only */
+  create?: string;
+  pattern?: string;
+  styles?: string[];
+  hardening?: Record<string, unknown>;
+  firstFeature?: string;
+};
 export type BrainRecord = {
+  pattern?: PatternSpec;
+  scaffold?: ScaffoldSpec;
   compatibility?: boolean;
   standardLanguage?: string;
   appliesWhen?: Applicability;
@@ -122,7 +184,17 @@ export type Feedback = {
   appliedVersion: number | null;
   /** revise edits recordId; remember creates a record from proposal; forget archives recordId. */
   action: 'revise' | 'remember' | 'forget';
-  proposal: {title: string; domain: string} | null;
+  /** type marks a project lesson: pitfall = mistake to avoid, term = glossary entry. */
+  /**
+   * code: an agent-extracted code template or code pattern (rule pack) from a repository; the
+   * proposed content is its JSON. Never saved without the user's review.
+   */
+  proposal: {
+    title: string;
+    domain: string;
+    type?: LessonType;
+    code?: {kind: 'template' | 'pattern'; key: string};
+  } | null;
   /** Source items folded into this candidate by consolidation. */
   evidenceIds: string[];
 };

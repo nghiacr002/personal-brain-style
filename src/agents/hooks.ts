@@ -1,13 +1,22 @@
 import {complianceReminder} from '../instructions/compliance.ts';
 import {dirname} from 'node:path';
-import {resolveProjectScope} from '../projects/project-scope.ts';
+import {UNREGISTERED_NOTICE, resolveProjectScope} from '../projects/project-scope.ts';
 import {readFileSync} from 'node:fs';
+import {hardenedProjectFor, hardeningState} from '../hardening/config.ts';
+import {scaffoldHint, scaffoldNote} from '../scaffold/hint.ts';
+import {
+  hardeningAfterEdit,
+  hardeningDenial,
+  hardeningNote,
+  hardeningStop,
+  hardeningTell,
+} from '../hardening/hook.ts';
 import {BrainDB, recordMatch} from '../core/database.ts';
-import type {BrainRecord, Domain} from '../core/models.ts';
+import {LESSON_TYPES, type BrainRecord, type Domain} from '../core/models.ts';
 
 /** Personal Brain supplies context; it never starts a second LLM turn. */
 export type AgentKind = 'claude' | 'codex' | 'opencode';
-export type HookPhase = 'session' | 'prompt' | 'tool' | 'gate';
+export type HookPhase = 'session' | 'prompt' | 'tool' | 'gate' | 'done';
 /**
  * Tool-use signal for "did this working session use the styles": an edit marks real work, a
  * brain_get/brain_prepare marks a style load. Names differ by host: Claude Edit/Write, Codex
@@ -101,8 +110,49 @@ const MAX_CUE_PROMPT = 1500;
 
 export const learnNudge =
   'PERSONAL BRAIN LEARN: this message may state a lasting working preference or decision (a default, an always/never rule, a correction to reuse). ' +
-  'If it is meant to last beyond this task, call brain_remember once (brain_feedback with rating "correction" if brain_remember is unavailable) with the projectId, a short title, the preference as content, its domain, and the user\'s own words as reason; pass no projectId only if the user said it applies everywhere. ' +
+  'If it is meant to last beyond this task, call brain_remember once (brain_feedback with rating "correction" if brain_remember is unavailable) with the projectId, a short title, the preference as content, its domain (omit for general behavior), and the user\'s own words as reason; pass no projectId only if the user said it applies everywhere. ' +
+  'If it corrects a mistake you made in this project, pass type "pitfall"; for a project term or abbreviation, pass type "term". ' +
   "Do not ask first: it waits on the Learning page for the user's consent. Skip one-off task details. Then continue the task.";
+
+// ponytail: fixed size cap, newest lessons first; switch to prompt-matched lessons if projects outgrow it.
+const LESSON_BUDGET = 1600;
+const LESSON_HEADINGS: Record<(typeof LESSON_TYPES)[number], string> = {
+  pitfall: 'PROJECT MISTAKES TO AVOID — learned in this project; do not repeat them:',
+  term: 'PROJECT GLOSSARY — what these words mean in this project:',
+};
+/** Project lessons (pitfalls and terms) are short, so they are listed whole at session start. */
+export function projectLessons(db: BrainDB, projectId?: string): string {
+  if (!projectId) {
+    return '';
+  }
+  const scoped = db
+    .scopedRecords(projectId)
+    .filter((r) => r.projectId === projectId && r.status === 'active');
+  let left = LESSON_BUDGET;
+  const parts: string[] = [];
+  for (const type of LESSON_TYPES) {
+    const rows = scoped
+      .filter((r) => r.tags.includes(type))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const lines: string[] = [];
+    for (const r of rows) {
+      const body = r.content.replace(/\s+/g, ' ').trim();
+      const line = `- ${r.title}: ${body.length > 220 ? body.slice(0, 217) + '...' : body}`;
+      if (line.length > left) {
+        break;
+      }
+      left -= line.length;
+      lines.push(line);
+    }
+    if (rows.length > lines.length) {
+      lines.push(`- (${rows.length - lines.length} more: brain_discover with this projectId)`);
+    }
+    if (lines.length) {
+      parts.push(`${LESSON_HEADINGS[type]}\n${lines.join('\n')}`);
+    }
+  }
+  return parts.length ? '\n\n' + parts.join('\n\n') : '';
+}
 
 /**
  * Claude Code hides MCP tools behind tool search, so an index of record ids alone rarely gets
@@ -187,8 +237,17 @@ export function inlineStyles(
   );
 }
 
-export function alwaysApplyRecords(db: BrainDB, projectId?: string) {
-  return db.scopedRecords(projectId).filter((r) => r.alwaysApply && r.status === 'active');
+/** Agent roles playbooks belong to their lead: workers of the other kind never receive or must load them. */
+const PLAYBOOK_LEAD: Record<string, string> = {
+  'agent-roles-claude-lead-codex-worker': 'claude',
+  'agent-roles-codex-lead-claude-worker': 'codex',
+};
+export const forAgent = (r: BrainRecord, agent: string | undefined) =>
+  !agent || !PLAYBOOK_LEAD[r.keyId || ''] || PLAYBOOK_LEAD[r.keyId || ''] === agent;
+export function alwaysApplyRecords(db: BrainDB, projectId?: string, agent?: string) {
+  return db
+    .scopedRecords(projectId)
+    .filter((r) => r.alwaysApply && r.status === 'active' && forAgent(r, agent));
 }
 
 /**
@@ -203,7 +262,7 @@ export function alwaysStyles(
   projectId: string | undefined,
   fresh: boolean,
 ): string {
-  const records = alwaysApplyRecords(db, projectId);
+  const records = alwaysApplyRecords(db, projectId, agent);
   const key = 'hook-always:' + db.fingerprint(JSON.stringify([agent, sessionId]));
   const row =
     !fresh && sessionId
@@ -227,11 +286,17 @@ export function alwaysStyles(
 }
 
 // Requires every always-apply style and every style (preference) the current prompt matched,
-// loaded at any point in the session. Skills, templates and review rules stay optional.
-// Two denials per turn, then edits pass so a broken Personal Brain never locks the agent out.
+// loaded at its current version in this session. Skills, templates and review rules stay optional.
+// Two denials per turn, then edits pass so a broken Personal Brain never locks the agent out;
+// strict (a hardened project) never lets edits pass unloaded.
 const GATE_DENIALS = 2;
-/** Reason to block an edit, or null to allow it. Claude PreToolUse only. */
-export function gateReason(db: BrainDB, runId: string, projectId: string | undefined) {
+/** Reason to block an edit, or null to allow it. */
+export function gateReason(
+  db: BrainDB,
+  runId: string,
+  projectId: string | undefined,
+  strict = false,
+) {
   const events = db.db
     .prepare(
       `SELECT occurred_at AS at, event_type AS type, record_ids AS ids FROM trace_events
@@ -251,41 +316,58 @@ export function gateReason(db: BrainDB, runId: string, projectId: string | undef
   const loaded = loadedIds(db, runId);
   const scoped = db.scopedRecords(projectId);
   const matched = new Set(prompt ? ids(prompt) : []);
+  const agent = runId.split(':')[0];
   const missing = scoped.filter(
     (r) =>
       r.status === 'active' &&
-      !loaded.has(r.id) &&
+      !loaded.has(`${r.id}@${r.version}`) &&
+      forAgent(r, agent) &&
       (r.alwaysApply || (r.kind === 'preference' && matched.has(r.id))),
   );
   if (!missing.length) {
     return null;
   }
-  if (events.filter((e) => e.type === 'hook.gate.denied' && e.at > since).length >= GATE_DENIALS) {
+  if (
+    !strict &&
+    events.filter((e) => e.type === 'hook.gate.denied' && e.at > since).length >= GATE_DENIALS
+  ) {
     return null;
   }
+  const older = new Set([...loaded].map((k) => k.split('@')[0]));
   const list = missing
-    .map((r) => `- ${r.title} | id ${r.id}${r.alwaysApply ? ' | always apply' : ''}`)
+    .map(
+      (r) =>
+        `- ${r.title} | id ${r.id} | version ${r.version}${r.alwaysApply ? ' | always apply' : ''}${older.has(r.id) ? ' | changed since you loaded it: load it again' : ''}`,
+    )
     .join('\n');
+  const thread = runId.split(':').slice(1).join(':');
   return (
     `Personal Brain: load this task's styles before editing files${projectId ? ` (projectId ${projectId})` : ''}. ` +
     `Call brain_prepare with the applicable recordIds and context, or brain_get for each, then retry the edit. ` +
     `Load every style listed; if one turns out not to apply after reading it, say so in your report.\n${list}\n` +
+    `Pass threadId "${thread}" on those calls, or this session cannot see them. ` +
     `If the brain_* tools are not loaded, run ToolSearch "select:mcp__personal-brain__brain_get,mcp__personal-brain__brain_prepare". ` +
     `If styles conflict with each other or with the request, stop and ask the user before continuing.`
   );
 }
 
-/** Styles already loaded in this session (brain_get, brain_prepare and its required links). */
+/**
+ * Styles loaded in this session, as "id@version": from the tool hook (brain_get, brain_prepare
+ * and its required links) and from Personal Brain's own MCP log for calls passing this threadId.
+ */
 function loadedIds(db: BrainDB, runId: string) {
   const rows = db.db
     .prepare(
-      `SELECT record_ids AS ids FROM trace_events WHERE run_id=? AND event_type='hook.tool.load'`,
+      `SELECT record_versions AS versions FROM trace_events WHERE run_id=? AND (event_type='hook.tool.load'
+         OR (event_type IN ('mcp.brain_get','mcp.brain_prepare') AND outcome='success'))`,
     )
-    .all(runId) as Array<{ids: string}>;
+    .all(runId) as Array<{versions: string | null}>;
   return new Set(
     rows.flatMap((row) => {
       try {
-        return JSON.parse(row.ids || '[]') as string[];
+        return Object.entries(JSON.parse(row.versions || '{}') as Record<string, number>).map(
+          ([id, v]) => `${id}@${v}`,
+        );
       } catch {
         return [];
       }
@@ -308,7 +390,11 @@ export function requiredNotice(
   const due = db
     .scopedRecords(projectId)
     .filter(
-      (r) => r.status === 'active' && !loaded.has(r.id) && (r.alwaysApply || matched.has(r.id)),
+      (r) =>
+        r.status === 'active' &&
+        !loaded.has(`${r.id}@${r.version}`) &&
+        forAgent(r, runId.split(':')[0]) &&
+        (r.alwaysApply || matched.has(r.id)),
     );
   if (!due.length) {
     return '';
@@ -332,14 +418,15 @@ export function startupContext(db: BrainDB, projectId?: string): string {
     : '';
   return (
     `${baseline}\n\nPERSONAL BRAIN AUTO ACTIVATION\n${scopeInstruction}` +
-    `Personal Brain is the user's global working style; it does not contain project memory. ` +
+    `Personal Brain is the user's working style plus short project lessons (mistakes to avoid, glossary); it is not a code index or task log. ` +
     `For each substantive diagram, architecture, writing, design or review task, apply the matching skill and style automatically. ` +
     `The UserPromptSubmit hook supplies matching record references, not full instructions. ` +
     `For substantive work, call brain_discover and brain_get for matching styles and required links; reuse only the same ID/version/scope already read in this conversation; ` +
     `Read available external skills on demand with brain_get_installed_skill; flag missing or ambiguous references. ` +
     `For development, load the common standard and the applicable language substyle; supply known languages, frameworks and targets to preparation, using empty arrays when none apply. Do not infer every framework mentioned by a style is in use. ` +
     `Do not ask the user to request skill discovery. If a direct user instruction conflicts with a selected style, ask before overriding the style. ` +
-    `Never claim a tool or visual validator was run unless it actually ran.\n\n${complianceReminder}`
+    `Never claim a tool or visual validator was run unless it actually ran.\n\n${complianceReminder}` +
+    projectLessons(db, projectId)
   );
 }
 
@@ -349,7 +436,9 @@ export function taskContext(
   onMatch?: (matches: BrainRecord[], domains: Domain[]) => void,
   projectId?: string,
 ): string | null {
-  const task = prompt.trim().slice(0, 4000);
+  // Long prompts: the start and the end, where requirements usually sit.
+  const full = prompt.trim();
+  const task = full.length > 4000 ? `${full.slice(0, 3000)}\n${full.slice(-1000)}` : full;
   if (!task || task.length < 4) {
     return null;
   }
@@ -480,23 +569,115 @@ export function executeHook(db: BrainDB, agent: AgentKind, phase: HookPhase) {
       input && typeof input === 'object' && !Array.isArray(input)
         ? (input as Record<string, unknown>)
         : {};
-    const scope = resolveProjectScope(
-      undefined,
-      typeof obj.cwd === 'string' ? obj.cwd : process.cwd(),
-    );
-    const projectId = scope.projectId;
-    if (projectId) {
-      db.project(projectId);
-    }
+    const cwd = typeof obj.cwd === 'string' ? obj.cwd : process.cwd();
     const sessionId =
       [obj.session_id, obj.thread_id].find((id): id is string => typeof id === 'string') ?? null;
     const runId = sessionId ? `${agent}:${sessionId.slice(0, 100)}` : `${agent}:hook:unlinked`;
-    if (phase === 'gate') {
-      if (!sessionId || toolSignal(obj.tool_name) !== 'work') {
+    const deny = (reason: string) =>
+      process.stdout.write(
+        JSON.stringify({
+          hookSpecificOutput: {
+            hookEventName: 'PreToolUse',
+            permissionDecision: 'deny',
+            permissionDecisionReason: reason,
+          },
+        }) + '\n',
+      );
+    const block = (reason: string) =>
+      process.stdout.write(JSON.stringify({decision: 'block', reason}) + '\n');
+    let scope: ReturnType<typeof resolveProjectScope>;
+    try {
+      scope = resolveProjectScope(undefined, cwd);
+    } catch (e) {
+      // A broken link file must not switch project hardening off.
+      if ((phase === 'gate' || phase === 'done') && hardenedProjectFor(db, cwd)) {
+        const reason = `Project hardening: ${(e as Error).message}. Ask the user to repair it; report BLOCKED.`;
+        (phase === 'gate' ? deny : block)(reason);
         return;
       }
-      const reason = gateReason(db, runId, projectId);
-      if (reason) {
+      throw e;
+    }
+    const projectId = scope.projectId;
+    const root = scope.file ? dirname(scope.file) : undefined;
+    let tell: string | null = null;
+    // Code pattern rules for the files about to be edited: context, not a decision.
+    const told = () =>
+      tell &&
+      process.stdout.write(
+        JSON.stringify({
+          hookSpecificOutput: {hookEventName: 'PreToolUse', additionalContext: tell},
+        }) + '\n',
+      );
+    if (phase === 'gate') {
+      const toolInput =
+        obj.tool_input && typeof obj.tool_input === 'object'
+          ? (obj.tool_input as Record<string, unknown>)
+          : {};
+      const denial = hardeningDenial(
+        db,
+        projectId,
+        root,
+        cwd,
+        String(obj.tool_name ?? ''),
+        toolInput,
+      );
+      if (denial) {
+        db.trace({
+          agent,
+          channel: 'hook',
+          eventType: 'hardening.guard.denied',
+          outcome: 'blocked',
+          runId,
+          metadata: {projectId: projectId || null, tool: String(obj.tool_name).slice(0, 80)},
+        });
+        deny(denial);
+        return;
+      }
+      const toolName = String(obj.tool_name ?? '');
+      tell =
+        [
+          hardeningTell(db, projectId, root, cwd, toolName, toolInput),
+          scaffoldHint(db, projectId, root, cwd, toolName, toolInput, sessionId),
+        ]
+          .filter(Boolean)
+          .join('\n\n') || null;
+    }
+    if (phase === 'done') {
+      const stop = hardeningStop(db, agent, projectId, root, cwd, obj);
+      if (stop.block) {
+        block(stop.block);
+      } else if (stop.warn) {
+        process.stdout.write(JSON.stringify({systemMessage: stop.warn}) + '\n');
+      } else if (agent === 'codex') {
+        // Codex reads a Stop hook's stdout as JSON.
+        process.stdout.write('{}\n');
+      }
+      return;
+    }
+    if (!projectId) {
+      // Unregistered folder: no styles, no gate. The session learns why once.
+      if (phase === 'session') {
+        process.stdout.write(formatHookOutput('SessionStart', UNREGISTERED_NOTICE) + '\n');
+      }
+      return;
+    }
+    db.project(projectId);
+    if (phase === 'gate') {
+      // Every host: file edits wait until this task's styles are loaded at their current version.
+      if (!sessionId || toolSignal(obj.tool_name) !== 'work') {
+        told();
+        return;
+      }
+      let strict = false;
+      try {
+        strict = hardeningState(db, projectId, root).status !== 'off';
+      } catch {
+        strict = true;
+      }
+      const reason = gateReason(db, runId, projectId, strict);
+      if (!reason) {
+        told();
+      } else {
         db.trace({
           agent,
           channel: 'hook',
@@ -505,19 +686,30 @@ export function executeHook(db: BrainDB, agent: AgentKind, phase: HookPhase) {
           runId,
           metadata: {projectId: projectId || null, tool: String(obj.tool_name).slice(0, 80)},
         });
-        process.stdout.write(
-          JSON.stringify({
-            hookSpecificOutput: {
-              hookEventName: 'PreToolUse',
-              permissionDecision: 'deny',
-              permissionDecisionReason: reason,
-            },
-          }) + '\n',
-        );
+        deny(reason);
       }
       return;
     }
     if (phase === 'tool') {
+      const after = hardeningAfterEdit(
+        db,
+        projectId,
+        root,
+        cwd,
+        String(obj.tool_name ?? ''),
+        obj.tool_input && typeof obj.tool_input === 'object'
+          ? (obj.tool_input as Record<string, unknown>)
+          : {},
+      );
+      if (after) {
+        process.stdout.write(
+          JSON.stringify(
+            after.block
+              ? {decision: 'block', reason: after.text}
+              : {hookSpecificOutput: {hookEventName: 'PostToolUse', additionalContext: after.text}},
+          ) + '\n',
+        );
+      }
       const signal = toolSignal(obj.tool_name);
       if (signal && sessionId) {
         const args = (obj.tool_input || {}) as {id?: unknown; recordIds?: unknown};
@@ -535,6 +727,8 @@ export function executeHook(db: BrainDB, agent: AgentKind, phase: HookPhase) {
             scoped.find((r) => r.id === id)?.requiredIds?.forEach((dep) => loaded.add(dep));
           }
         }
+        // The version a load returned is the current one at load time.
+        const current = new Map(db.scopedRecords(projectId).map((r) => [r.id, r.version]));
         db.trace({
           agent,
           channel: 'hook',
@@ -542,6 +736,9 @@ export function executeHook(db: BrainDB, agent: AgentKind, phase: HookPhase) {
           outcome: 'observed',
           runId,
           recordIds: [...loaded],
+          recordVersions: Object.fromEntries(
+            [...loaded].filter((id) => current.has(id)).map((id) => [id, current.get(id)!]),
+          ),
           metadata: {projectId: projectId || null, tool: String(obj.tool_name).slice(0, 80)},
         });
       }
@@ -569,8 +766,12 @@ export function executeHook(db: BrainDB, agent: AgentKind, phase: HookPhase) {
         }
       }
       const always = alwaysStyles(db, agent, sessionId, projectId, true);
+      const hardening = hardeningNote(db, hardeningState(db, projectId, root), agent, projectId);
+      const scaffolds = scaffoldNote(db, projectId, root);
       const context =
         startupContext(db, projectId) +
+        (hardening ? '\n\n' + hardening : '') +
+        (scaffolds ? '\n\n' + scaffolds : '') +
         discoveryNote +
         toolHint(agent) +
         // MCP calls cannot see the host's session; with this id they join the hook's trace.

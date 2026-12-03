@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync, rmSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {existsSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {linkFolder} from './fixtures/link.ts';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {BrainDB} from '../src/core/database.ts';
@@ -176,4 +178,75 @@ test('a comparison can be stopped and the cap on agent calls holds', () =>
     await until(() => benchRuns(db)[0].status !== 'running');
     assert.equal(benchRuns(db)[0].status, 'cancelled');
     assert.ok(benchRuns(db)[0].results.length < job.planned);
+  }));
+
+test('a repository task runs each call in a fresh worktree and is judged by the acceptance command', () =>
+  withDb(async (db) => {
+    const repo = mkdtempSync(join(tmpdir(), 'pb-bench-repo-'));
+    try {
+      const git = (...args: string[]) =>
+        execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], {
+          cwd: repo,
+          stdio: 'ignore',
+        });
+      git('init', '-q');
+      writeFileSync(join(repo, 'README.md'), 'x\n');
+      git('add', '-A');
+      git('commit', '-qm', 'base');
+      const p = linkFolder(db, repo);
+      db.db
+        .prepare('INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)')
+        .run('repository:' + p.id, repo);
+      assert.throws(
+        () =>
+          saveBenchTask(db, {
+            title: 't',
+            projectId: p.id,
+            prompt: 'p',
+            checks: '',
+            acceptanceCommand: 'true',
+            holdoutDir: 'relative',
+          }),
+        /Hold-out folder/,
+      );
+      const task = saveBenchTask(db, {
+        title: 'Add done.txt',
+        projectId: p.id,
+        prompt: 'Create done.txt.',
+        checks: '',
+        acceptanceCommand: `node -e "process.exit(require('fs').existsSync('done.txt') ? 0 : 1)"`,
+      });
+      assert.deepEqual(task.checks, []);
+      const dirs: string[] = [];
+      // Fake agent: only does the work when Personal Brain is on.
+      const runner = async (
+        _agent: string,
+        _prompt: string,
+        _cancel: unknown,
+        work?: {cwd: string; brain: boolean},
+      ) => {
+        dirs.push(work!.cwd);
+        if (work!.brain) {
+          writeFileSync(join(work!.cwd, 'done.txt'), 'ok');
+        }
+        return 'done';
+      };
+      startBenchRun(db, {taskIds: [task.id], agents: ['codex'], runs: 1}, runner);
+      await until(() => benchRuns(db)[0].status !== 'running');
+      const run = benchRuns(db)[0];
+      assert.equal(run.status, 'ready', JSON.stringify(run));
+      const by = (c: string) => run.results.find((r) => r.condition === c)!;
+      assert.equal(by('with').passed, 1);
+      assert.equal(by('with').filesChanged, 1);
+      assert.equal(by('without').passed, 0);
+      assert.match(by('without').failed[0], /^acceptance:/);
+      assert.equal(new Set(dirs).size, 2, 'each call gets its own worktree');
+      assert.ok(!existsSync(join(repo, 'done.txt')), 'the user’s checkout is untouched');
+      assert.ok(
+        dirs.every((d) => !existsSync(d)),
+        'worktrees are removed',
+      );
+    } finally {
+      rmSync(repo, {recursive: true, force: true});
+    }
   }));

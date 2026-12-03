@@ -153,6 +153,16 @@ export function connectAgent(
     return steps;
   }
   const add = mcpAddArgs(agent);
+  // The claude CLI registers user MCP servers in the account its CLAUDE_CONFIG_DIR selects;
+  // the default folder means no variable (its servers live in ~/.claude.json, not inside it).
+  const env = {...process.env};
+  if (agent === 'claude') {
+    delete env.CLAUDE_CONFIG_DIR;
+    const home = opts.home || homedir();
+    if (opts.claudeConfigDir && resolve(opts.claudeConfigDir) !== resolve(home, '.claude')) {
+      env.CLAUDE_CONFIG_DIR = opts.claudeConfigDir;
+    }
+  }
   if (!agentOnPath(agent)) {
     steps.push({
       step: 'mcp',
@@ -166,18 +176,18 @@ export function connectAgent(
     agent === 'claude'
       ? ['mcp', 'remove', '--scope', 'user', 'personal-brain']
       : ['mcp', 'remove', 'personal-brain'];
-  run(agent, remove, {stdio: 'ignore'});
+  run(agent, remove, {stdio: 'ignore', env});
   if (action === 'disconnect') {
     steps.push({step: 'mcp', ok: true, detail: `removed personal-brain from ${agent}`});
     return steps;
   }
-  const result = run(agent, add, {encoding: 'utf8'});
+  const result = run(agent, add, {encoding: 'utf8', env});
   steps.push({
     step: 'mcp',
     ok: result.status === 0,
     detail:
       result.status === 0
-        ? `registered personal-brain in ${agent}`
+        ? `registered personal-brain in ${agent}${env.CLAUDE_CONFIG_DIR && agent === 'claude' ? ' for ' + env.CLAUDE_CONFIG_DIR : ''}`
         : String(result.stderr || result.error || 'registration failed')
             .trim()
             .slice(0, 300),

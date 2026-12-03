@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {BrainDB} from '../src/core/database.ts';
+import {BrainDB, reviewWorkItem} from '../src/core/database.ts';
 import {
   learningInput,
   validateLearning,
@@ -931,6 +931,153 @@ test('A proposal learned from a project can be saved as that project only, leavi
       [],
       'a project with its own copy is no longer offered',
     );
+  } finally {
+    db.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('style checks close review failures per task: a later pass or a lead decision closes only that task', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pb-checks-'));
+  const db = new BrainDB(join(dir, 'brain.sqlite'));
+  try {
+    const style = db.create({
+      kind: 'preference',
+      domain: 'coding',
+      title: 'Code',
+      summary: 'Code',
+      content: 'Readable code.',
+      tags: [],
+      priority: 90,
+      status: 'active',
+      checks: [],
+      backend: null,
+    });
+    const review = (task: string, status: string, note: string, workItem?: string) =>
+      db.trace({
+        agent: 'codex',
+        channel: 'review',
+        eventType: 'compliance.review',
+        outcome: status,
+        metadata: {
+          projectId: 'p1',
+          complianceReport: JSON.stringify({
+            task,
+            ...(workItem ? {workItem} : {}),
+            results: [
+              {
+                recordId: style.id,
+                recordVersion: 1,
+                id: 'review-1',
+                label: 'Keeps data',
+                status,
+                note,
+              },
+            ],
+          }),
+        },
+      });
+    review('Read-only review of task/S3...task/WST', 'fail', 'Ledger gap');
+    review('Review of T5.1', 'fail', 'Retry orphan', 'T5.1');
+    review('WR3 r1 worker hand-off', 'fail', 'Digest captured');
+    // Rework of WST is scored again and passes; WR3 fails again; T5.1 gets the lead's decision.
+    review('Round 2 of task/WST', 'pass', 'Fixed with tests');
+    review('WR3 round 2 review', 'fail', 'Still captured');
+    review('Round 2', 'fail', 'Decided: accepted, the retry is idempotent upstream', 'T5.1');
+    const [check] = db.learningHealth().styleChecks;
+    const [req] = check.requirements;
+    assert.equal(check.open, 1);
+    assert.deepEqual(
+      req.openItems.map((o) => [o.workItem, o.failures, o.note]),
+      [['WR3', 2, 'Still captured']],
+      'WST passed later, T5.1 was decided; only WR3 is open, failed twice',
+    );
+    assert.equal(reviewWorkItem(undefined, 'Integrate task/S3 into task/W3'), 'W3');
+    assert.equal(reviewWorkItem(undefined, 'Implement the fixes'), '');
+  } finally {
+    db.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('a decision recorded on the page closes that task finding without counting as a pass or failure', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pb-decide-'));
+  const db = new BrainDB(join(dir, 'brain.sqlite'));
+  try {
+    const style = db.create({
+      kind: 'preference',
+      domain: 'coding',
+      title: 'Code',
+      summary: 'Code',
+      content: 'Readable code.',
+      tags: [],
+      priority: 90,
+      status: 'active',
+      checks: [],
+      backend: null,
+    });
+    const p = db.saveProject({name: 'AECV2', description: '', assignments: []});
+    for (const workItem of ['WST', 'WLE']) {
+      db.trace({
+        agent: 'codex',
+        channel: 'review',
+        eventType: 'compliance.review',
+        outcome: 'fail',
+        metadata: {
+          projectId: p.id,
+          complianceReport: JSON.stringify({
+            task: 'review',
+            workItem,
+            results: [
+              {
+                recordId: style.id,
+                recordVersion: 1,
+                id: 'review-1',
+                label: 'Keeps data',
+                status: 'fail',
+                note: workItem + ' gap',
+              },
+            ],
+          }),
+        },
+      });
+    }
+    const finding = {
+      projectId: p.id,
+      workItem: 'WST',
+      recordId: style.id,
+      recordVersion: 1,
+      requirementId: 'review-1',
+      label: 'Keeps data',
+    };
+    assert.throws(
+      () => db.recordReviewDecisions({items: [finding], decision: 'accepted'}),
+      /reason/,
+    );
+    assert.throws(
+      () => db.recordReviewDecisions({items: [finding], decision: 'maybe'}),
+      /Choose a decision/,
+    );
+    assert.throws(
+      () => db.recordReviewDecisions({items: [{...finding, recordId: 'nope'}], decision: 'fixed'}),
+      /refresh the page/,
+    );
+    assert.deepEqual(
+      db.recordReviewDecisions({
+        items: [finding],
+        decision: 'accepted',
+        reason: 'Cutover is one-off',
+      }),
+      {recorded: 1, tasks: 1},
+    );
+    const [check] = db.learningHealth().styleChecks;
+    assert.deepEqual(
+      check.requirements[0].openItems.map((o) => o.workItem),
+      ['WLE'],
+      'only WST is closed',
+    );
+    assert.equal(check.failed, 2, 'the decision is not counted as a failure');
+    assert.equal(check.passed, 0, 'nor as a pass');
   } finally {
     db.close();
     rmSync(dir, {recursive: true, force: true});

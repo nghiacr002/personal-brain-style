@@ -13,6 +13,7 @@ import {
 } from '../src/projects/skill-discovery.ts';
 import {createBrainHttpServer} from '../src/server/http.ts';
 import {callTool} from '../src/agents/mcp.ts';
+import {PATTERN_DOMAIN} from '../src/core/models.ts';
 const put = (file: string, text: string) => {
   mkdirSync(resolve(file, '..'), {recursive: true});
   writeFileSync(file, text);
@@ -194,7 +195,8 @@ test('session hook directs agent-led personalization without creating or applyin
     }
     const check = new BrainDB(join(dir, 'brain.sqlite'));
     try {
-      const rows = check.list({projectId: p.id});
+      // Startup seeds the Code patterns packs; the hook itself creates nothing.
+      const rows = check.list({projectId: p.id}).filter((r) => r.domain !== PATTERN_DOMAIN);
       assert.equal(rows.length, 0);
       assert.equal(check.hasDomain('repository-conventions'), false);
       assert.equal(check.hasDomain('general'), false);

@@ -8,13 +8,22 @@ import {seedGlobalStyles, installCatalogAdditions} from '../src/styles/global-st
 import {globalStyleCatalog, catalogDomains} from '../src/styles/global-style-catalog.ts';
 import {createBrainHttpServer} from '../src/server/http.ts';
 import {catalogTemplates} from '../src/styles/catalog-updates.ts';
+import {HARDENING_STYLE_KEY, seedPatterns} from '../src/hardening/catalog.ts';
+import {seedScaffolds} from '../src/scaffold/catalog.ts';
+import {PATTERN_DOMAIN} from '../src/core/models.ts';
 
 test('fresh startup installs the complete global catalog and remaps dependencies without private data', () => {
   const root = mkdtempSync(join(tmpdir(), 'brain-seed-')),
     db = new BrainDB(join(root, 'brain.sqlite'));
   try {
     createBrainHttpServer(db).close();
-    const records = db.list({limit: 300});
+    // Project hardening and code templates add their own seeds; see their tests.
+    const hardening = new Set([
+      HARDENING_STYLE_KEY,
+      ...seedPatterns.map((p) => p.key),
+      ...seedScaffolds.map((s) => s.key),
+    ]);
+    const records = db.list({limit: 300}).filter((r) => !hardening.has(r.keyId!));
     assert.equal(records.length, globalStyleCatalog.length);
     assert.equal(records.filter((r) => r.standardLanguage).length, 7);
     assert.equal(records.filter((r) => r.keyId === 'development').length, 1);
@@ -22,6 +31,7 @@ test('fresh startup installs the complete global catalog and remaps dependencies
       db
         .domains()
         .map((d) => d.id)
+        .filter((id) => id !== PATTERN_DOMAIN)
         .sort(),
       catalogDomains.map((d) => d.id).sort(),
     );
@@ -54,11 +64,15 @@ test('fresh startup installs the complete global catalog and remaps dependencies
     const all = db.saveProject({
       name: 'All',
       description: '',
+      // Retired catalog styles arrive archived and cannot be selected.
       assignments: records
-        .filter((r) => r.kind !== 'tool')
+        .filter((r) => r.kind !== 'tool' && r.status === 'active')
         .map((r) => ({recordId: r.id, override: null})),
     });
-    assert.equal(db.scopedRecords(all.id).length, records.length);
+    assert.equal(
+      db.scopedRecords(all.id).length,
+      records.filter((r) => r.status === 'active').length,
+    );
     db.deleteWithPreview('project', all.id, db.deletionPreview('project', all.id).fingerprint);
     const ui = records.find((r) => r.keyId === 'ui-ux')!;
     const coding = records.find((record) => record.keyId === 'development')!;
@@ -126,12 +140,13 @@ test('existing libraries receive later catalog additions once, linked to their w
     db = new BrainDB(join(root, 'brain.sqlite'));
   try {
     seedGlobalStyles(db);
-    const keys = ['doc-markdown', 'doc-html', 'doc-word'];
+    // Writing requires the HTML style, so only the other two formats can be missing.
+    const keys = ['doc-markdown', 'doc-word'];
     for (const r of db.list({limit: 300}).filter((r) => keys.includes(r.keyId!))) {
       db.db.prepare('DELETE FROM records WHERE id=?').run(r.id);
     }
     db.db.prepare("DELETE FROM meta WHERE key='global_style_catalog_writing_formats_v1'").run();
-    assert.equal(installCatalogAdditions(db), 3);
+    assert.equal(installCatalogAdditions(db), 2);
     const writing = db.list({limit: 300}).find((r) => r.keyId === 'writing')!;
     for (const key of keys) {
       assert.deepEqual(db.list({limit: 300}).find((r) => r.keyId === key)!.requiredIds, [
@@ -190,7 +205,14 @@ test('a fresh library gets the release templates, the agent roles style and no o
     assert.doesNotMatch(roles!.content, /codex exec review --base </);
     assert.ok(roles!.requirements?.some((q) => q.id === 'req-sandbox-checks'));
     assert.ok(roles!.requirements?.some((q) => q.id === 'req-review-limit'));
-    assert.equal(shared.filter((r) => r.alwaysApply).length, 1);
+    // The two lead playbooks; each reaches only the projects that select it.
+    assert.deepEqual(
+      shared
+        .filter((r) => r.alwaysApply)
+        .map((r) => r.keyId)
+        .sort(),
+      ['agent-roles-claude-lead-codex-worker', 'agent-roles-codex-lead-claude-worker'],
+    );
     assert.doesNotMatch(JSON.stringify(shared), /\bCAB\b/);
     // Senior service standards: OpenTelemetry and log levels, performance and multi-instance scaling.
     const logging = shared.find((r) => r.keyId === 'logging-tracing');
@@ -242,5 +264,36 @@ test('a fresh library gets the release templates, the agent roles style and no o
   } finally {
     db.close();
     rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('existing libraries receive the Codex-led agent roles style once, with its links and cross-kind review', () => {
+  const root = mkdtempSync(join(tmpdir(), 'brain-seed-')),
+    db = new BrainDB(join(root, 'brain.sqlite'));
+  const key = 'agent-roles-codex-lead-claude-worker';
+  try {
+    seedGlobalStyles(db);
+    const seeded = db.list({limit: 300}).find((r) => r.keyId === key)!;
+    db.db.prepare('DELETE FROM records WHERE id=?').run(seeded.id);
+    db.db
+      .prepare("DELETE FROM meta WHERE key='global_style_catalog_agent_roles_codex_lead_v1'")
+      .run();
+    assert.equal(installCatalogAdditions(db), 1);
+    const added = db.list({limit: 300}).find((r) => r.keyId === key)!;
+    assert.equal(added.alwaysApply, true, 'sent at session start where a project selects it');
+    assert.deepEqual(added.supportingLinks!.map((l) => db.get(l.recordId)!.keyId).sort(), [
+      'business-analysis',
+      'doc-delivery-plan',
+      'git',
+      'review-standard',
+      'sre-devops',
+    ]);
+    assert.match(added.content, /High-risk Claude branches get a fresh Codex review/);
+    assert.match(added.content, /claude -p --permission-mode acceptEdits/);
+    assert.match(added.content, /Risk checklist\. Worker and reviewer check the same list/);
+    assert.equal(installCatalogAdditions(db), 0);
+  } finally {
+    db.close();
+    rmSync(root, {recursive: true, force: true});
   }
 });

@@ -1,3 +1,5 @@
+import {validatePattern} from './pattern-spec.ts';
+import {validateScaffold} from './scaffold-spec.ts';
 import {
   applicability,
   validateTaskContext,
@@ -26,6 +28,10 @@ import {
 import {
   BrainError,
   DOMAINS,
+  DEFAULT_DOMAIN,
+  PATTERN_DOMAIN,
+  LESSON_TYPES,
+  type LessonType,
   type Project,
   type ProjectAssignment,
   type BrainRecord,
@@ -44,11 +50,49 @@ import {
 export const defaultHome = () => process.env.PB_HOME || join(homedir(), '.personal-brain-style');
 export const dbPath = () => join(defaultHome(), 'brain.sqlite');
 
+/** A code template or pattern proposal's JSON: validated like the record it would become. */
+export function parseCodeProposal(kind: 'template' | 'pattern', text: string) {
+  let data: Record<string, unknown>;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new BrainError('A code proposal must be JSON');
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw new BrainError('A code proposal must be a JSON object');
+  }
+  const summary = typeof data.summary === 'string' ? data.summary.trim() : '';
+  const useWhen = typeof data.useWhen === 'string' ? data.useWhen.trim() : '';
+  if (!summary || summary.length > 1200 || !useWhen || useWhen.length > 600) {
+    throw new BrainError('A code proposal needs summary (max 1200) and useWhen (max 600)');
+  }
+  if (kind === 'template') {
+    const scaffold = validateScaffold(data.scaffold);
+    if (!scaffold || scaffold.mode === 'starter') {
+      throw new BrainError('A template proposal needs a feature or operation scaffold');
+    }
+    return {summary, useWhen, scaffold, evidence: data.evidence};
+  }
+  const pattern = validatePattern(data.pattern);
+  if (!pattern) {
+    throw new BrainError('A pattern proposal needs a pattern');
+  }
+  return {summary, useWhen, pattern, evidence: data.evidence};
+}
+
+/** Scaffolds belong to Template records only. */
+function scaffoldFor(kind: unknown, raw: unknown) {
+  const scaffold = validateScaffold(raw);
+  if (scaffold && kind !== 'example') {
+    throw new BrainError('Only templates can carry a scaffold');
+  }
+  return scaffold;
+}
 export function checkInput(raw: unknown): RecordInput {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new BrainError('Expected record object');
   }
-  const x = raw as Record<string, unknown>;
+  const x = {...(raw as Record<string, unknown>)};
   if (x.projectId !== undefined && (typeof x.projectId !== 'string' || !x.projectId)) {
     throw new BrainError('Invalid project scope');
   }
@@ -62,6 +106,9 @@ export function checkInput(raw: unknown): RecordInput {
   }
   if (!validKind(x.kind)) {
     throw new BrainError('Invalid record kind');
+  }
+  if (x.domain === undefined || x.domain === '') {
+    x.domain = DEFAULT_DOMAIN;
   }
   if (!validDomain(x.domain)) {
     throw new BrainError('Invalid style domain');
@@ -191,6 +238,8 @@ export function checkInput(raw: unknown): RecordInput {
     requiredIds: [...new Set((x.requiredIds || []) as string[])],
     checks,
     backend,
+    pattern: validatePattern(x.pattern),
+    scaffold: scaffoldFor(x.kind, x.scaffold),
   };
 }
 export type ProjectTemplate = {id: string; name: string; styleIds: string[]; builtIn?: boolean};
@@ -269,12 +318,46 @@ type FeedbackInput = {
   sourceEventId?: string | null;
   proposedContent?: string | null;
   action?: Feedback['action'];
-  proposal?: {title?: unknown; domain?: unknown} | null;
+  proposal?: {title?: unknown; domain?: unknown; type?: unknown; code?: unknown} | null;
   evidenceIds?: string[];
   /** Project analysis pins the version it saw, so a newer edit shows as stale. */
   baseVersion?: number;
 };
 type ReviewTally = {passed: number; failed: number};
+type ReviewFinding = {
+  note: string;
+  at: string;
+  agent: string;
+  runId: string;
+  project: string;
+  projectId: string;
+  workItem: string;
+};
+type RequirementCheck = ReviewTally & {
+  id: string;
+  label: string;
+  open: boolean;
+  decision: boolean;
+  lastFailure?: ReviewFinding;
+  /** One entry per task (or per project when the review named no task) whose latest result failed. */
+  openItems: Array<ReviewFinding & {failures: number}>;
+};
+/**
+ * The task a review covered: the reported workItem, else the last task/<id> branch named in the
+ * task text, else a leading ID such as "WR3 r1 worker …". Empty when none is recognisable.
+ */
+export function reviewWorkItem(workItem: unknown, task: unknown): string {
+  if (typeof workItem === 'string' && workItem.trim()) {
+    return workItem.trim();
+  }
+  const text = typeof task === 'string' ? task : '';
+  const branches = [...text.matchAll(/\btask\/([A-Za-z0-9](?:[\w-]|\.(?=\w)){0,39})/g)];
+  if (branches.length) {
+    return branches[branches.length - 1][1];
+  }
+  const lead = /^([A-Z][A-Z0-9]*\d[A-Za-z0-9.]*|[A-Z]{2,5})\s/.exec(text);
+  return lead?.[1] ?? '';
+}
 export type DecisionOptions = {content?: unknown; scope?: unknown; acknowledgeRemovals?: unknown};
 export class BrainDB {
   db: DatabaseSync;
@@ -343,6 +426,21 @@ export class BrainDB {
       if (!this.db.prepare('SELECT 1 FROM meta WHERE key=?').get('deleted-domain:' + id)) {
         this.db.prepare('INSERT OR IGNORE INTO domains(id,name) VALUES(?,?)').run(id, id);
       }
+    }
+    // One-time: the release catalog used to delete "general"; it is now "My Behavior", the default
+    // capability for anything saved without one. A later user deletion stays deleted.
+    if (!this.db.prepare("SELECT 1 FROM meta WHERE key='my_behavior_capability_v1'").get()) {
+      this.transaction(() => {
+        this.db
+          .prepare(
+            "INSERT INTO domains(id,name,combinable) VALUES('general','My Behavior',1) ON CONFLICT(id) DO UPDATE SET name=excluded.name,combinable=1",
+          )
+          .run();
+        this.db.prepare("DELETE FROM meta WHERE key='deleted-domain:general'").run();
+        this.db
+          .prepare("INSERT INTO meta(key,value) VALUES('my_behavior_capability_v1','1')")
+          .run();
+      });
     }
     if (!this.db.prepare("SELECT value FROM meta WHERE key='capability_names_v1'").get()) {
       this.transaction(() => {
@@ -433,11 +531,13 @@ export class BrainDB {
         .all() as Array<{id: string; name: string; combinable: number}>
     ).map((d) => ({id: d.id, name: d.name, combinable: !!d.combinable}));
   }
-  // Projects pick one style per kind and capability, except in combinable capabilities where styles stack.
-  selectionSlot(record: Pick<BrainRecord, 'id' | 'kind' | 'domain'>): string {
+  // Projects pick one style per kind and capability, except in combinable capabilities where styles
+  // stack. Project lessons (pitfalls, terms) always stack: a project has many of them.
+  selectionSlot(record: Pick<BrainRecord, 'id' | 'kind' | 'domain'> & {tags?: string[]}): string {
     const row = this.db.prepare('SELECT combinable FROM domains WHERE id=?').get(record.domain) as
       {combinable: number} | undefined;
-    return record.kind + ':' + record.domain + (row?.combinable ? ':' + record.id : '');
+    const stacks = row?.combinable || LESSON_TYPES.some((t) => record.tags?.includes(t));
+    return record.kind + ':' + record.domain + (stacks ? ':' + record.id : '');
   }
   hasDomain(id: unknown): boolean {
     return validDomain(id) && !!this.db.prepare('SELECT 1 FROM domains WHERE id=?').get(id);
@@ -1085,6 +1185,7 @@ export class BrainDB {
           'project-style-baseline:',
           'discovery-paused:',
           'learning-paused:',
+          'learning-explicit:',
         ]) {
           this.db.prepare('DELETE FROM meta WHERE key=?').run(prefix + id);
         }
@@ -1385,7 +1486,8 @@ export class BrainDB {
       if (input.recordId || proposed === null || !title || title.length > 200) {
         throw new BrainError('Remember needs content and a title (max 200), and no target record');
       }
-      if (!this.hasDomain(input.proposal?.domain)) {
+      const domain = input.proposal?.domain || DEFAULT_DOMAIN;
+      if (!this.hasDomain(domain)) {
         throw new BrainError(
           'Unknown domain. Use one of: ' +
             this.domains()
@@ -1393,7 +1495,37 @@ export class BrainDB {
               .join(', '),
         );
       }
-      proposal = {title, domain: String(input.proposal!.domain)};
+      const code = input.proposal?.code as {kind?: unknown; key?: unknown} | undefined;
+      if (code !== undefined && code !== null) {
+        if (
+          (code.kind !== 'template' && code.kind !== 'pattern') ||
+          typeof code.key !== 'string' ||
+          !/^[a-z][a-z0-9-]{1,59}$/.test(code.key)
+        ) {
+          throw new BrainError('A code proposal needs kind template or pattern and a key');
+        }
+        if (domain !== PATTERN_DOMAIN) {
+          throw new BrainError('Code proposals belong to the Code patterns capability');
+        }
+        parseCodeProposal(code.kind, proposed);
+        proposal = {title, domain: PATTERN_DOMAIN, code: {kind: code.kind, key: code.key}};
+      }
+      const type = input.proposal?.type;
+      if (proposal) {
+        // A code proposal takes no lesson type.
+      } else if (type !== undefined && type !== null && type !== '') {
+        if (!LESSON_TYPES.includes(type as LessonType)) {
+          throw new BrainError('Type must be pitfall or term');
+        }
+        if (!input.projectId) {
+          throw new BrainError('Pitfalls and terms are project-only: pass projectId');
+        }
+      }
+      proposal ??= {
+        title,
+        domain: String(domain),
+        ...(type ? {type: type as LessonType} : {}),
+      };
     } else if (!input.recordId && (proposed !== null || action === 'forget')) {
       throw new BrainError('A proposed change must target a record');
     } else if (action === 'forget' && proposed !== null) {
@@ -1480,6 +1612,12 @@ export class BrainDB {
           .prepare("SELECT substr(key,17) AS id FROM meta WHERE key LIKE 'learning-paused:%'")
           .all() as {id: string}[]
       ).map((r) => r.id),
+      // Projects whose own remember/forget requests save at once while the global mode is suggest.
+      explicitProjects: (
+        this.db
+          .prepare("SELECT substr(key,19) AS id FROM meta WHERE key LIKE 'learning-explicit:%'")
+          .all() as {id: string}[]
+      ).map((r) => r.id),
       suppressions: (
         this.db
           .prepare("SELECT count(*) AS n FROM meta WHERE key LIKE 'learning-suppressed:%'")
@@ -1498,10 +1636,18 @@ export class BrainDB {
       mode?: unknown;
       retentionDays?: unknown;
       pausedProjects?: unknown;
+      explicitProjects?: unknown;
       autoConsolidate?: unknown;
       autoProjects?: unknown;
       agent?: unknown;
     };
+    if (
+      x.explicitProjects !== undefined &&
+      (!Array.isArray(x.explicitProjects) ||
+        x.explicitProjects.some((id) => typeof id !== 'string'))
+    ) {
+      throw new BrainError('Save-at-once projects must be a list of project IDs');
+    }
     for (const key of ['autoConsolidate', 'autoProjects'] as const) {
       if (x[key] !== undefined && typeof x[key] !== 'boolean') {
         throw new BrainError(key + ' must be true or false');
@@ -1540,6 +1686,14 @@ export class BrainDB {
       for (const id of x.pausedProjects as string[]) {
         set.run('learning-paused:' + id, '1');
       }
+      // Omitted keeps the current list, so older callers do not clear it.
+      if (x.explicitProjects !== undefined) {
+        this.db.prepare("DELETE FROM meta WHERE key LIKE 'learning-explicit:%'").run();
+        for (const id of x.explicitProjects as string[]) {
+          this.project(id);
+          set.run('learning-explicit:' + id, '1');
+        }
+      }
       this.audit('learning-settings', 'learning', `${x.mode}, ${days} days`);
       return this.learningSettings();
     });
@@ -1562,10 +1716,14 @@ export class BrainDB {
     }
     const record = feedback.recordId ? this.get(feedback.recordId) : null;
     // Explicit mode commits remember/forget only inside the caller's own scope; anything wider waits for review.
+    // Code templates and patterns are the user's: they always wait for review.
     const sameScope =
-      feedback.action === 'remember' ||
+      (feedback.action === 'remember' && !feedback.proposal?.code) ||
       (feedback.action === 'forget' && (record?.projectId || null) === feedback.projectId);
-    if (settings.mode === 'explicit' && feedback.status === 'pending' && sameScope) {
+    const explicit =
+      settings.mode === 'explicit' ||
+      (!!feedback.projectId && settings.explicitProjects.includes(feedback.projectId));
+    if (explicit && feedback.status === 'pending' && sameScope) {
       try {
         return {recorded: true, feedback: this.decideFeedback(feedback.id, 'accept')};
       } catch (e) {
@@ -1706,17 +1864,59 @@ export class BrainDB {
     }
     return current;
   }
+  /** Creates the template or pattern, or a new version of the global one with the same key. */
+  private applyCodeProposal(f: Feedback, options: DecisionOptions) {
+    const {kind, key} = f.proposal!.code!;
+    const parsed = parseCodeProposal(
+      kind,
+      (options.content as string | undefined) ?? f.proposedContent!,
+    );
+    const recordKind = kind === 'template' ? 'example' : 'preference';
+    const existing = this.list({limit: 300}).find((r) => r.keyId === key && !r.projectId);
+    if (existing && (existing.kind !== recordKind || existing.domain !== PATTERN_DOMAIN)) {
+      throw new BrainError(
+        `The key ${key} is already used by another style; edit the proposal's key`,
+      );
+    }
+    const body = parsed.scaffold
+      ? `Files:\n${(parsed.scaffold.files || []).map((x) => '- ' + x.path).join('\n')}`
+      : `RULES\n${parsed.pattern!.rules.map((r) => '- ' + r.tell).join('\n')}`;
+    const fields = {
+      title: f.proposal!.title,
+      summary: parsed.summary,
+      useWhen: parsed.useWhen,
+      content: `${f.proposal!.title.toUpperCase()}\n${parsed.summary}\n\n${body}`,
+      ...(parsed.scaffold ? {scaffold: parsed.scaffold} : {pattern: parsed.pattern}),
+    };
+    const record = existing
+      ? this.update(existing.id, fields, existing.version)
+      : this.create({
+          ...fields,
+          kind: recordKind,
+          domain: PATTERN_DOMAIN,
+          keyId: key,
+          tags: ['learned', kind === 'template' ? 'code-template' : 'code-pattern'],
+          priority: 80,
+          status: 'active',
+          checks: [],
+          backend: null,
+        });
+    return {appliedVersion: record.version, recordId: record.id};
+  }
   private applyFeedback(
     f: Feedback,
     options: DecisionOptions,
   ): {appliedVersion: number | null; recordId: string | null} {
+    if (f.action === 'remember' && f.proposal?.code) {
+      return this.applyCodeProposal(f, options);
+    }
     if (f.action === 'remember') {
       const style = {
         title: f.proposal!.title,
         domain: f.proposal!.domain,
         summary: f.note.slice(0, 1200),
         content: (options.content as string | undefined) ?? f.proposedContent!,
-        tags: ['remembered'],
+        tags: f.proposal!.type ? ['remembered', f.proposal!.type] : ['remembered'],
       };
       const record = f.projectId
         ? this.createProjectStyle(f.projectId, style, this.project(f.projectId).version).record
@@ -1738,10 +1938,22 @@ export class BrainDB {
     }
     if (f.action === 'forget') {
       // Archive is reversible from History; permanent purge stays in the removal preview flow.
-      return {
-        appliedVersion: this.update(f.recordId, {status: 'archived'}, f.baseVersion).version,
-        recordId: null,
-      };
+      const archived = this.update(f.recordId, {status: 'archived'}, f.baseVersion);
+      // A selected archived record makes the project's scope unresolvable, so unselect it too.
+      if (archived.projectId) {
+        const project = this.project(archived.projectId);
+        if (project.assignments.some((a) => a.recordId === archived.id)) {
+          this.saveProject(
+            {
+              ...project,
+              assignments: project.assignments.filter((a) => a.recordId !== archived.id),
+            },
+            project.id,
+            project.version,
+          );
+        }
+      }
+      return {appliedVersion: archived.version, recordId: null};
     }
     const content = (options.content as string | undefined) ?? f.proposedContent;
     if (content == null) {
@@ -2088,26 +2300,245 @@ export class BrainDB {
     }
     return out;
   }
-  /** Active styles whose current version has review results, failing ones first. */
+  /**
+   * Per requirement of each reviewed style version: how often it failed, and whether it is still open,
+   * meaning its latest result in some project is a failure. A failure a later review passed is fixed.
+   */
+  private requirementChecks(): Map<string, RequirementCheck[]> {
+    const rows = this.db
+      .prepare(
+        `SELECT json_extract(r.value,'$.recordId') AS id, json_extract(r.value,'$.recordVersion') AS version,
+          json_extract(r.value,'$.id') AS req, json_extract(r.value,'$.label') AS label, json_extract(r.value,'$.note') AS note,
+          json_extract(r.value,'$.status') AS status, json_extract(r.value,'$.agentReported') AS reported,
+          json_extract(t.metadata,'$.projectId') AS projectId, t.agent AS agent, t.run_id AS runId, t.occurred_at AS at,
+          json_extract(json_extract(t.metadata,'$.complianceReport'),'$.workItem') AS workItem,
+          json_extract(json_extract(t.metadata,'$.complianceReport'),'$.task') AS task
+        FROM trace_events t, json_each(json_extract(t.metadata,'$.complianceReport'),'$.results') r
+        WHERE t.demo=0 AND t.event_type='compliance.review' AND json_valid(json_extract(t.metadata,'$.complianceReport'))
+        ORDER BY t.occurred_at, t.rowid`,
+      )
+      .all() as Array<{
+      id: string;
+      version: number;
+      req: string | null;
+      label: string | null;
+      note: string | null;
+      status: string | null;
+      reported: string | null;
+      projectId: string | null;
+      agent: string;
+      runId: string;
+      at: string;
+      workItem: string | null;
+      task: string | null;
+    }>;
+    const names = new Map(this.projects().map((p) => [p.id, p.name]));
+    const out = new Map<
+      string,
+      Map<
+        string,
+        {
+          id: string;
+          label: string;
+          passed: number;
+          failed: number;
+          latest: Map<string, ReviewFinding | null>;
+          failures: Map<string, number>;
+          lastFailure?: ReviewFinding;
+        }
+      >
+    >();
+    for (const r of rows) {
+      // Same verdict rule as reviewEvidence().
+      const failed = r.status === 'fail' || (r.status !== 'pass' && r.reported === 'fail');
+      const passed = r.status === 'pass' || (r.status !== 'fail' && r.reported === 'pass');
+      // A decision recorded on the page closes the finding without counting as a pass or a failure.
+      const userDecided = r.status === 'decided';
+      if (!failed && !passed && !userDecided) {
+        continue;
+      }
+      const key = `${r.id}@${r.version}`,
+        reqKey = r.req || r.label || '?';
+      const style = out.get(key) || new Map();
+      out.set(key, style);
+      const req = style.get(reqKey) || {
+        id: reqKey,
+        label: r.label || reqKey,
+        passed: 0,
+        failed: 0,
+        latest: new Map<string, ReviewFinding | null>(),
+        failures: new Map<string, number>(),
+      };
+      style.set(reqKey, req);
+      req.passed += Number(passed);
+      req.failed += Number(failed);
+      const workItem = reviewWorkItem(r.workItem, r.task);
+      // Results close per task; a review that names no task stands for its whole project.
+      const scope = `${r.projectId || ''}|${workItem}`;
+      const finding: ReviewFinding = {
+        note: r.note || '',
+        at: r.at,
+        agent: r.agent,
+        runId: r.runId,
+        project: (r.projectId && names.get(r.projectId)) || 'No project',
+        projectId: r.projectId || '',
+        workItem,
+      };
+      // The lead's recorded decision on a finding (accepted, follow-up, dropped) closes it without a pass.
+      const decided = failed && /^decided:/i.test(finding.note.trim());
+      if (userDecided && !req.latest.has(scope)) {
+        continue;
+      }
+      req.latest.set(scope, failed && !decided ? finding : null);
+      if (failed) {
+        req.lastFailure = finding;
+        req.failures.set(scope, (req.failures.get(scope) || 0) + 1);
+      }
+    }
+    return new Map(
+      [...out].map(([key, style]) => [
+        key,
+        [...style.values()].map(({latest, failures, ...req}) => {
+          const openItems = [...latest]
+            .filter((entry): entry is [string, ReviewFinding] => !!entry[1])
+            .map(([scope, f]) => ({...f, failures: failures.get(scope) || 1}))
+            .sort((a, b) => b.at.localeCompare(a.at));
+          const open = openItems.length > 0;
+          return {
+            ...req,
+            open,
+            openItems,
+            // An agent wrote that the finding waits on the user.
+            decision:
+              open &&
+              openItems.some((f) =>
+                /\b(user|your)\b[^.]{0,30}\b(decision|decide|approv)|\bdecision (is )?needed|\bwaits? (on|for) (the )?user/i.test(
+                  f.note,
+                ),
+              ),
+          };
+        }),
+      ]),
+    );
+  }
+  /**
+   * Records the user's decision on open review findings from the web page. Each task gets one review
+   * entry with a "decided" result per requirement, which closes the finding without a pass or a fail.
+   */
+  recordReviewDecisions(input: {items?: unknown; decision?: unknown; reason?: unknown}) {
+    const labels: Record<string, string> = {
+      fixed: 'fixed, verified outside a review',
+      accepted: 'accepted',
+      'follow-up': 'moved to a follow-up task',
+      dropped: 'change dropped',
+      stale: 'closed as stale',
+    };
+    const decision = String(input.decision ?? '');
+    if (!labels[decision]) {
+      throw new BrainError('Choose a decision: ' + Object.keys(labels).join(', '));
+    }
+    const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
+    if (reason.length > 500 || (decision !== 'stale' && decision !== 'fixed' && !reason)) {
+      throw new BrainError('Give a reason of up to 500 characters');
+    }
+    if (!Array.isArray(input.items) || !input.items.length || input.items.length > 300) {
+      throw new BrainError('Choose 1-300 findings');
+    }
+    const groups = new Map<
+      string,
+      {projectId: string; workItem: string; results: Array<Record<string, unknown>>}
+    >();
+    for (const raw of input.items as Array<Record<string, unknown>>) {
+      const projectId = typeof raw?.projectId === 'string' ? raw.projectId : '';
+      const workItem = typeof raw?.workItem === 'string' ? raw.workItem : '';
+      const record = typeof raw?.recordId === 'string' ? this.get(raw.recordId) : null;
+      const requirementId = typeof raw?.requirementId === 'string' ? raw.requirementId : '';
+      if (
+        !record ||
+        !requirementId ||
+        requirementId.length > 200 ||
+        !Number.isInteger(raw.recordVersion) ||
+        (workItem && !/^[A-Za-z0-9][\w.\-/]{0,39}$/.test(workItem))
+      ) {
+        throw new BrainError('A finding is no longer valid; refresh the page');
+      }
+      if (projectId) {
+        this.project(projectId);
+      }
+      const key = projectId + '|' + workItem;
+      const group = groups.get(key) || {projectId, workItem, results: []};
+      group.results.push({
+        recordId: record.id,
+        recordVersion: raw.recordVersion,
+        id: requirementId,
+        label: typeof raw.label === 'string' ? raw.label.slice(0, 300) : requirementId,
+        style: record.title,
+        status: 'decided',
+        note: `Decided: ${labels[decision]}${reason ? ' — ' + reason : ''} (recorded in Personal Brain)`,
+      });
+      groups.set(key, group);
+    }
+    for (const g of groups.values()) {
+      this.trace({
+        agent: 'web',
+        channel: 'review',
+        eventType: 'compliance.review',
+        outcome: 'decided',
+        recordIds: [...new Set(g.results.map((r) => r.recordId as string))],
+        metadata: {
+          projectId: g.projectId || undefined,
+          decidedBy: 'user',
+          complianceReport: JSON.stringify({
+            task: 'Decision recorded in Personal Brain',
+            ...(g.workItem ? {workItem: g.workItem} : {}),
+            status: 'decided',
+            results: g.results,
+          }),
+        },
+      });
+    }
+    return {recorded: input.items.length, tasks: groups.size};
+  }
+  /** Active styles whose current version has review results, open failures first. */
   private styleChecks() {
+    const requirements = this.requirementChecks();
     const out: Array<
       {
         id: string;
         title: string;
         version: number;
         agents: Record<string, ReviewTally>;
+        open: number;
+        fixed: number;
+        requirements: RequirementCheck[];
       } & ReviewTally
     > = [];
     for (const [key, result] of this.reviewEvidence()) {
       const [id, version] = key.split('@');
       const r = this.get(id);
       if (r && r.status === 'active' && String(r.version) === version) {
-        out.push({id, title: r.title, version: r.version, ...result});
+        const reqs = (requirements.get(key) || [])
+          .filter((q) => q.failed)
+          .sort(
+            (a, b) =>
+              Number(b.decision) - Number(a.decision) ||
+              Number(b.open) - Number(a.open) ||
+              b.failed - a.failed,
+          );
+        out.push({
+          id,
+          title: r.title,
+          version: r.version,
+          ...result,
+          open: reqs.filter((q) => q.open).length,
+          fixed: reqs.filter((q) => !q.open).length,
+          requirements: reqs,
+        });
       }
     }
     return out
       .filter((r) => r.passed + r.failed)
-      .sort((a, b) => b.failed - a.failed || a.passed - b.passed)
+      .sort((a, b) => b.open - a.open || b.failed - a.failed || a.passed - b.passed)
       .slice(0, 8);
   }
   /**
@@ -2279,7 +2710,7 @@ export class BrainDB {
       evidenceIds: r.evidenceIds ? JSON.parse(r.evidenceIds) : [],
     }));
   }
-  private audit(action: string, target: string, detail: string) {
+  audit(action: string, target: string, detail: string) {
     this.db
       .prepare('INSERT INTO audit(id,action,target,created_at,detail) VALUES(?,?,?,?,?)')
       .run(randomUUID(), action, target, new Date().toISOString(), detail);
@@ -2886,7 +3317,12 @@ export class BrainDB {
       for (const [from, to] of ids) {
         copyMeta.run('learning-fixtures:' + to, 'learning-fixtures:' + from);
       }
-      for (const prefix of ['project-style-baseline:', 'learning-paused:', 'discovery-paused:']) {
+      for (const prefix of [
+        'project-style-baseline:',
+        'learning-paused:',
+        'learning-explicit:',
+        'discovery-paused:',
+      ]) {
         copyMeta.run(prefix + clone.id, prefix + id);
       }
       this.audit('project-clone', clone.id, source.id);
@@ -3104,9 +3540,14 @@ export class BrainDB {
         input.projectId !== undefined ||
         input.kind !== undefined ||
         input.backend !== undefined ||
-        input.status !== undefined
+        input.status !== undefined ||
+        input.pattern !== undefined ||
+        input.scaffold !== undefined
       ) {
-        throw new BrainError('Scope, type and status are managed by project style creation');
+        // Code pattern rule packs are the user's: agents may only propose changes.
+        throw new BrainError(
+          'Scope, type, status and code pattern rules are managed by the user, not project style creation',
+        );
       }
       const key = typeof input.keyId === 'string' ? input.keyId : slug(String(input.title || ''));
       const existing = this.styleByKey(key, projectId);
@@ -3123,6 +3564,8 @@ export class BrainDB {
         checks: [],
         ...baseline,
         ...input,
+        pattern: undefined,
+        scaffold: undefined,
         sourceStyleId: undefined,
         projectId,
         kind: 'preference',

@@ -5,6 +5,11 @@ import {isAbsolute, relative, resolve, extname, sep} from 'node:path';
 import {BrainDB} from '../core/database.ts';
 import {BrainError} from '../core/models.ts';
 import {projectFolder} from '../projects/skill-discovery.ts';
+import {gateObserved} from '../hardening/gate.ts';
+import {hardeningState} from '../hardening/config.ts';
+
+export {linkedWorktree} from '../projects/worktree.ts';
+import {linkedWorktree} from '../projects/worktree.ts';
 
 export function reviewArtifacts(db: BrainDB, projectId: string, args: Record<string, unknown>) {
   db.project(projectId);
@@ -13,6 +18,12 @@ export function reviewArtifacts(db: BrainDB, projectId: string, args: Record<str
   }
   if (typeof args.task !== 'string' || !args.task.trim() || args.task.length > 1000) {
     throw new BrainError('Artifact review requires a task description (1-1000 characters)');
+  }
+  if (
+    args.workItem !== undefined &&
+    (typeof args.workItem !== 'string' || !/^[A-Za-z0-9][\w.\-/]{0,39}$/.test(args.workItem))
+  ) {
+    throw new BrainError('workItem must be a task ID such as T5.1 or WST (1-40 characters)');
   }
   if (
     !Array.isArray(args.recordIds) ||
@@ -94,10 +105,26 @@ export function reviewArtifacts(db: BrainDB, projectId: string, args: Record<str
     );
   }
   let root: string | undefined;
-  const needsRoot = paths.length || [...byKey.values()].some((c) => c.proof?.kind === 'file');
+  const needsRoot =
+    paths.length ||
+    [...byKey.values()].some((c) => c.proof?.kind === 'file' || c.proof?.kind === 'command');
   if (needsRoot) {
     root = realpathSync(projectFolder(db, projectId));
+    // A worker in a task worktree proves files on its own branch, not in the main checkout.
+    root = linkedWorktree(root, args.cwd) || root;
   }
+  // A hardened project only accepts command results its own done gate observed.
+  let hardened: boolean | null = null;
+  const isHardened = () => {
+    if (hardened === null) {
+      try {
+        hardened = hardeningState(db, projectId, projectFolder(db, projectId)).status !== 'off';
+      } catch {
+        hardened = false;
+      }
+    }
+    return hardened;
+  };
   // A file proof is checked here: the file exists inside the repository and contains the text.
   const fileProof = (proof: Proof): {ok: boolean; why: string} => {
     if (!safePath(proof.path!)) {
@@ -191,9 +218,25 @@ export function reviewArtifacts(db: BrainDB, projectId: string, args: Record<str
         verification = 'file-checked';
         proofNote = checked.why;
       } else if (proof.kind === 'command') {
-        status = proof.exitCode === 0 ? 'pass' : 'fail';
-        verification = 'agent-command';
-        proofNote = `${proof.command} exited ${proof.exitCode}`;
+        const seen =
+          proof.exitCode === 0 && root ? gateObserved(db, projectId, root, proof.command!) : null;
+        if (proof.exitCode !== 0) {
+          status = 'fail';
+          verification = 'agent-command';
+          proofNote = `${proof.command} exited ${proof.exitCode}`;
+        } else if (seen) {
+          status = 'pass';
+          verification = 'gate-observed';
+          proofNote = `the done gate ran ${proof.command} with exit 0 at ${seen}`;
+        } else if (isHardened()) {
+          status = 'not_verified';
+          verification = 'agent-command';
+          proofNote = `${proof.command} exit 0 is only agent-reported; run "personal-brain harden check" so the done gate runs it, then review again`;
+        } else {
+          status = 'pass';
+          verification = 'agent-command';
+          proofNote = `${proof.command} exited 0 (agent-reported)`;
+        }
       } else {
         status = 'pass';
         verification = 'agent-sample';
@@ -243,10 +286,16 @@ export function reviewArtifacts(db: BrainDB, projectId: string, args: Record<str
   ) {
     status = 'not_verified';
   }
+  // observed: every pass was checked by Personal Brain, none rests on the agent's word alone.
+  const OBSERVED = ['file-checked', 'gate-observed', 'file-presence-only'];
+  const passes = results.filter((r) => r.status === 'pass');
   const report = {
     instructionSetId: args.instructionSetId ?? null,
     task: args.task,
+    ...(typeof args.workItem === 'string' ? {workItem: args.workItem} : {}),
     status,
+    observed: status === 'pass' && passes.every((r) => OBSERVED.includes(r.verification)),
+    agentReportedPasses: passes.filter((r) => !OBSERVED.includes(r.verification)).length,
     unresolved: resolved.unresolved,
     scope:
       'Agent-selected applicable styles and required dependencies; completeness of task selection is not verified.',
@@ -254,7 +303,7 @@ export function reviewArtifacts(db: BrainDB, projectId: string, args: Record<str
     artifacts,
     textFindings,
     pendingTextChecks,
-    note: 'A manual pass needs proof: file proofs were checked by Personal Brain; command and sample proofs are recorded as the agent reported them. A pass without proof stays Not verified. Unclaimed review criteria are advisory. File presence does not prove format validity or editability. This report does not certify full compliance.',
+    note: 'A manual pass needs proof: file proofs were checked by Personal Brain; a command proof counts as observed only when the done gate ran that command in this checkout (in hardened projects an agent-reported exit code stays Not verified); sample proofs are recorded as the agent reported them. A pass without proof stays Not verified. Unclaimed review criteria are advisory. File presence does not prove format validity or editability. This report does not certify full compliance.',
   };
   const serialized = JSON.stringify(report);
   if (serialized.length > 100000) {

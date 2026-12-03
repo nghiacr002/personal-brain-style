@@ -12,13 +12,39 @@ import {mcpMain, MCP_PROTOCOL_VERSION} from './agents/mcp.ts';
 import {executeHook, simulateHook} from './agents/hooks.ts';
 import {manageHookConfig} from './agents/hook-install.ts';
 import {connectAgent, mcpAddArgs, shellJoin} from './agents/launcher.ts';
+import {normalizeClaudeDir} from './agents/claude-dirs.ts';
+import {hardenCommand, patternCommand} from './hardening/cli.ts';
+import {installHardeningCatalog} from './hardening/catalog.ts';
+import {installCatalogLinks, installScaffoldCatalog} from './scaffold/catalog.ts';
+import {scaffoldCommand, startCommand} from './scaffold/cli.ts';
+import {unreachableHook} from './hardening/hook.ts';
 
 const scriptPath = resolve(fileURLToPath(import.meta.url));
 const runnerPath = resolve(dirname(scriptPath), '../scripts/run.mjs');
 const arg = process.argv[2] || 'serve';
-const db = new BrainDB();
-const seeded = seedGlobalStyles(db);
-installCatalogAdditions(db);
+// The benchmark's "without" condition: the same agent with Personal Brain's hooks silent.
+if (arg === 'hook' && process.env.PB_BENCH_BASELINE === '1') {
+  if (process.argv[3] === 'codex' && process.argv[4] === 'done') {
+    process.stdout.write('{}\n');
+  }
+  process.exit(0);
+}
+let db: BrainDB;
+let seeded: number;
+try {
+  db = new BrainDB();
+  seeded = seedGlobalStyles(db);
+  installCatalogAdditions(db);
+  installHardeningCatalog(db);
+  installScaffoldCatalog(db);
+  installCatalogLinks(db);
+} catch (e) {
+  // Project hardening fails closed when Personal Brain itself cannot open.
+  if (arg === 'hook' && unreachableHook(process.argv[4], e)) {
+    process.exit(0);
+  }
+  throw e;
+}
 if (arg === 'desktop') {
   const action = process.argv[3] || 'preview';
   const options: {file?: string; projectId?: string; dataDir: string} = {dataDir: defaultHome()};
@@ -104,29 +130,33 @@ if (arg === 'desktop') {
   const phase = process.argv[4];
   if (
     !['claude', 'codex', 'opencode'].includes(agent) ||
-    !['session', 'prompt', 'tool', 'gate'].includes(phase)
+    !['session', 'prompt', 'tool', 'gate', 'done'].includes(phase)
   ) {
-    console.error('Usage: hook claude|codex|opencode session|prompt|tool|gate');
+    console.error('Usage: hook claude|codex|opencode session|prompt|tool|gate|done');
     process.exitCode = 2;
   } else {
     executeHook(
       db,
       agent as 'claude' | 'codex' | 'opencode',
-      phase as 'session' | 'prompt' | 'tool' | 'gate',
+      phase as 'session' | 'prompt' | 'tool' | 'gate' | 'done',
     );
   }
   db.close();
 } else if (arg === 'connect' || arg === 'disconnect') {
   // One step per agent: hooks or plugin, plus MCP registration through the agent's own CLI.
   const target = process.argv[3] || '';
-  if (!['claude', 'codex', 'opencode', 'all'].includes(target)) {
-    console.error(`Usage: ${arg} claude|codex|opencode|all`);
+  // A Claude account other than the default: --config-dir, else the shell's CLAUDE_CONFIG_DIR.
+  const flag = process.argv.indexOf('--config-dir');
+  const configDir = flag > 0 ? process.argv[flag + 1] : process.env.CLAUDE_CONFIG_DIR;
+  if (!['claude', 'codex', 'opencode', 'all'].includes(target) || (flag > 0 && !configDir)) {
+    console.error(`Usage: ${arg} claude|codex|opencode|all [--config-dir <Claude config folder>]`);
     process.exitCode = 2;
   } else {
+    const claudeConfigDir = configDir ? normalizeClaudeDir(configDir) : undefined;
     for (const agent of target === 'all'
       ? (['claude', 'codex', 'opencode'] as const)
       : [target as 'claude' | 'codex' | 'opencode']) {
-      for (const step of connectAgent(arg, agent)) {
+      for (const step of connectAgent(arg, agent, undefined, {claudeConfigDir})) {
         console.log(`${step.ok ? '✓' : '✗'} ${agent} ${step.step}: ${step.detail}`);
         if (!step.ok) {
           process.exitCode = 1;
@@ -224,12 +254,39 @@ if (arg === 'desktop') {
           codex: shellJoin(['codex', ...mcpAddArgs('codex')]),
           opencode: 'personal-brain connect opencode (the plugin registers the MCP server)',
         },
-        connect: 'personal-brain connect claude|codex|opencode|all',
+        connect: 'personal-brain connect claude|codex|opencode|all [--config-dir <folder>]',
       },
       null,
       2,
     ),
   );
+  db.close();
+} else if (arg === 'scaffold' || arg === 'start') {
+  try {
+    process.exitCode =
+      arg === 'start'
+        ? await startCommand(db, process.argv.slice(3))
+        : await scaffoldCommand(db, process.argv.slice(3));
+  } catch (e) {
+    console.error(e instanceof Error ? e.message : String(e));
+    process.exitCode = 1;
+  }
+  db.close();
+} else if (arg === 'pattern') {
+  try {
+    process.exitCode = await patternCommand(db, process.argv[3] || 'list', process.argv[4]);
+  } catch (e) {
+    console.error(e instanceof Error ? e.message : String(e));
+    process.exitCode = 1;
+  }
+  db.close();
+} else if (arg === 'harden') {
+  try {
+    process.exitCode = await hardenCommand(db, process.argv[3] || 'status');
+  } catch (e) {
+    console.error(e instanceof Error ? e.message : String(e));
+    process.exitCode = 1;
+  }
   db.close();
 } else if (arg === 'bootstrap') {
   console.log(db.bootstrap());
@@ -263,7 +320,7 @@ if (arg === 'desktop') {
   db.close();
 } else {
   console.error(
-    'Usage: npm start | npm run mcp | npm run seed | npm run cli -- doctor|bootstrap|export|backup|trace|hooks|hook|preview',
+    'Usage: npm start | npm run mcp | npm run seed | npm run cli -- doctor|bootstrap|export|backup|trace|hooks|hook|preview|harden|pattern|scaffold|start',
   );
   db.close();
   process.exitCode = 2;

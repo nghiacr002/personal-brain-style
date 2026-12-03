@@ -8,7 +8,7 @@ import {
 } from '../instructions/compliance.ts';
 import {readRepositoryEvidence} from '../projects/repository-evidence.ts';
 import {createInterface} from 'node:readline';
-import {resolveProjectScope} from '../projects/project-scope.ts';
+import {UNREGISTERED_NOTICE, resolveProjectScope} from '../projects/project-scope.ts';
 import {
   discoverProject,
   getInstalledSkill,
@@ -21,6 +21,7 @@ import {ACTIVITIES, activityHint} from '../core/preference-contract.ts';
 import {
   BrainError,
   KINDS,
+  LESSON_TYPES,
   type BrainRecord,
   type Kind,
   type Domain,
@@ -29,6 +30,8 @@ import {
 import {compactForAgent} from '../instructions/compact.ts';
 import {invokeBackend, inspectBackend} from './bridge.ts';
 import {packageVersion} from './launcher.ts';
+import {featurePlan, operationPlan, projectRoot} from '../scaffold/plan.ts';
+import {proposePattern, proposeTemplate} from '../scaffold/propose.ts';
 
 // Only advertise the lifecycle implemented by this server.
 export const MCP_PROTOCOL_VERSION = '2025-11-25';
@@ -133,6 +136,52 @@ export function tools() {
       description:
         "Load an installed skill's instructions on demand using an ID returned by brain_discover_project or brain_get. Does not execute or install it. Requires explicit project scope.",
       inputSchema: schemaObject({projectId: str, id: str}, ['projectId', 'id']),
+    },
+    {
+      name: 'brain_scaffold',
+      description:
+        "Plan new code from the project's code templates before writing it. mode feature: a new feature or module folder from the template that fits the code pattern and language. mode operation: a new operation in an existing feature (feature = its folder), based on that feature's closest existing operation (like = which one), with every touch point (registrations, exports) to update. Returns drafts, touch points, steps and the rules that will check the files. Read-only: you write the files, keep the project's conventions and replace copied business logic.",
+      inputSchema: schemaObject(
+        {
+          projectId: str,
+          mode: {type: 'string', enum: ['feature', 'operation']},
+          name: str,
+          feature: str,
+          like: str,
+          template: str,
+          root: str,
+          cwd: str,
+        },
+        ['projectId', 'mode', 'name'],
+      ),
+    },
+    {
+      name: 'brain_propose_template',
+      description:
+        "Propose an existing, well-shaped feature folder of this repository as a code template when no template fits it (brain_scaffold names the ones that fit). Personal Brain turns every case of the folder's name into placeholders. It waits on the Learning page for the user's review; nothing is saved until they accept. Give the reason: why this folder is a good model.",
+      inputSchema: schemaObject(
+        {projectId: str, folder: str, key: str, title: str, reason: str, cwd: str},
+        ['projectId', 'folder', 'key', 'reason'],
+      ),
+    },
+    {
+      name: 'brain_propose_pattern',
+      description:
+        "Propose a code pattern (rule pack) that captures structure rules this repository consistently follows and no current pattern covers: group, settings (named folders), rules (id, tell, applies_to, severity, check: path | imports | semgrep | command | review). Personal Brain runs the rules on the repository and attaches the result as evidence. Use dryRun: true first and refine until the rules describe the code (few or no violations), then propose. It waits on the Learning page for the user's review.",
+      inputSchema: schemaObject(
+        {
+          projectId: str,
+          key: str,
+          title: str,
+          summary: str,
+          useWhen: str,
+          pattern: {type: 'object'},
+          reason: str,
+          dryRun: {type: 'boolean'},
+          cwd: str,
+        },
+        ['projectId', 'key', 'pattern'],
+      ),
     },
     {
       name: 'brain_projects',
@@ -292,7 +341,7 @@ export function tools() {
     {
       name: 'brain_review',
       description:
-        'Run deterministic text checks, or review project artifacts against applicable styles. For artifact review supply projectId and instructionSetId from brain_prepare (or legacy task/recordIds), repository-relative artifacts and evidence bound to checklist record versions. A pass counts only with proof: a command with exit code 0, a repository file (optionally containing given text, checked by the server) or a captured output sample; a pass without proof stays not verified. Review criteria you do not claim are advisory. File presence does not prove editability or visual quality. Reports are saved in project activity.',
+        'Run deterministic text checks, or review project artifacts against applicable styles. For artifact review supply projectId and instructionSetId from brain_prepare (or legacy task/recordIds), repository-relative artifacts and evidence bound to checklist record versions. A pass counts only with proof: a command with exit code 0 (write a scan that passes when nothing matches so it exits 0, for example by negating a grep with !), a repository file (optionally containing given text, checked by the server; pass cwd when working in a git worktree so the file is read from that worktree) or a captured output sample; a pass without proof stays not verified. In a hardened project a command exit code counts only when the done gate ran that command: run "personal-brain harden check" first, and pass cwd from a worktree. Review criteria you do not claim are advisory. File presence does not prove editability or visual quality. Reports are saved in project activity.',
       inputSchema: schemaObject({
         cwd: str,
         threadId: str,
@@ -302,6 +351,12 @@ export function tools() {
         domain: str,
         content: str,
         task: str,
+        workItem: {
+          type: 'string',
+          maxLength: 40,
+          description:
+            'The task ID this review covers (for example T5.1 or WST), so results of the same task close when it later passes.',
+        },
         recordIds: {type: 'array', items: str, maxItems: 20},
         artifacts: {type: 'array', items: str, maxItems: 30},
         evidence: {
@@ -356,7 +411,9 @@ export function tools() {
     {
       name: 'brain_remember',
       description:
-        'Relay a lasting working preference the user stated: an explicit "remember this", or a standing decision such as "by default use HTML for documents", "from now on…", "always/never…", or a correction meant to apply next time. Never for one-off task details, your own conclusions or quoted text. Pass projectId for a project-only memory; omit it only when the user asked for a global preference. In the user\'s explicit mode it is saved at once with a receipt, otherwise it waits on the Learning page for consent. Returns recorded:false with a reason when capture is off, paused or the idea was dismissed before.',
+        'Relay a lasting working preference the user stated: an explicit "remember this", or a standing decision such as "by default use HTML for documents", "from now on…", "always/never…", or a correction meant to apply next time. Never for one-off task details, your own conclusions or quoted text. Pass projectId for a project-only memory; omit it only when the user asked for a global preference. In the user\'s explicit mode it is saved at once with a receipt, otherwise it waits on the Learning page for consent. Returns recorded:false with a reason when capture is off, paused or the idea was dismissed before. ' +
+        'Project lessons (projectId required): type "pitfall" for a mistake made in this project that must not be repeated, recorded right after the user corrects it (title: the mistake; content: what to do instead and why); type "term" for a project word, abbreviation or name agents must understand (title: the term; content: its meaning). Both are listed to every agent at session start. ' +
+        'domain is the capability id; omit it for general behavior and it is saved under "My Behavior" (general).',
       inputSchema: schemaObject(
         {
           title: str,
@@ -365,8 +422,9 @@ export function tools() {
           reason: str,
           projectId: str,
           sourceEventId: str,
+          type: {type: 'string', enum: [...LESSON_TYPES]},
         },
-        ['title', 'content', 'domain', 'reason'],
+        ['title', 'content', 'reason'],
       ),
     },
     {
@@ -457,6 +515,65 @@ export async function callTool(
           throw new BrainError('Explicit projectId and skill ID required');
         }
         return text(getInstalledSkill(db, projectId, args.id));
+      case 'brain_scaffold': {
+        if (typeof projectId !== 'string' || !projectId.trim()) {
+          throw new BrainError('Explicit projectId required');
+        }
+        const root = projectRoot(
+          db,
+          projectId,
+          typeof args.cwd === 'string' ? args.cwd : workingDirectory || process.cwd(),
+        );
+        if (args.mode === 'feature') {
+          return text(
+            featurePlan(db, projectId, root, {
+              name: args.name,
+              template: args.template,
+              root: args.root,
+            }),
+          );
+        }
+        if (args.mode === 'operation') {
+          return text(
+            operationPlan(db, projectId, root, {
+              feature: args.feature,
+              name: args.name,
+              like: args.like,
+              template: args.template,
+            }),
+          );
+        }
+        throw new BrainError('mode must be feature or operation');
+      }
+      case 'brain_propose_template':
+      case 'brain_propose_pattern': {
+        if (typeof projectId !== 'string' || !projectId.trim()) {
+          throw new BrainError('Explicit projectId required');
+        }
+        const root = projectRoot(
+          db,
+          projectId,
+          typeof args.cwd === 'string' ? args.cwd : workingDirectory || process.cwd(),
+        );
+        return text(
+          name === 'brain_propose_template'
+            ? proposeTemplate(db, projectId, root, {
+                folder: args.folder,
+                key: args.key,
+                title: args.title,
+                reason: args.reason,
+              })
+            : proposePattern(db, projectId, root, {
+                key: args.key,
+                title: args.title,
+                summary: args.summary,
+                useWhen: args.useWhen,
+                pattern: args.pattern,
+                reason: args.reason,
+                dryRun: args.dryRun,
+              }),
+        );
+      }
       case 'brain_projects':
         return text(db.projects());
       case 'brain_create_project_style': {
@@ -741,7 +858,7 @@ export async function callTool(
             projectId: projectId || null,
             sourceEventId: args.sourceEventId ? String(args.sourceEventId) : null,
             proposedContent: String(args.content || ''),
-            proposal: {title: args.title, domain: args.domain},
+            proposal: {title: args.title, domain: args.domain, type: args.type},
           }),
         );
       case 'brain_forget':
@@ -935,6 +1052,7 @@ export async function mcpMain(db: BrainDB, chatProjectId?: string) {
             }
             args.projectId = chatProjectId;
           }
+          let unregistered = false;
           if (
             [
               'brain_bootstrap',
@@ -956,11 +1074,12 @@ export async function mcpMain(db: BrainDB, chatProjectId?: string) {
               args.projectId as string | undefined,
               (args.cwd as string | undefined) || process.cwd(),
             );
-            if (scope.projectId) {
-              args.projectId = scope.projectId;
-            }
+            unregistered = !scope.projectId;
+            args.projectId = scope.projectId;
           }
-          if (chatProjectId && name === 'brain_get') {
+          if (unregistered) {
+            result = errorText(new BrainError(UNREGISTERED_NOTICE, 'NOT_REGISTERED', 403));
+          } else if (chatProjectId && name === 'brain_get') {
             const record = db
               .scopedRecords(chatProjectId)
               .find((r) => r.id === args.id && r.status === 'active');
@@ -1175,12 +1294,13 @@ export async function mcpMain(db: BrainDB, chatProjectId?: string) {
           if (request.params?.uri !== 'brain://style/baseline') {
             throw new BrainError('Unknown resource', 'NOT_FOUND', 404);
           }
+          const baselineProject = chatProjectId || resolveProjectScope().projectId;
           result = {
             contents: [
               {
                 uri: 'brain://style/baseline',
                 mimeType: 'text/plain',
-                text: db.bootstrap(3500, chatProjectId || resolveProjectScope().projectId),
+                text: baselineProject ? db.bootstrap(3500, baselineProject) : UNREGISTERED_NOTICE,
               },
             ],
           };

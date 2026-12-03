@@ -80,8 +80,23 @@ import {
 } from '../styles/personal-brain-styles.ts';
 import {installArchitectureStyles} from '../styles/architecture-styles.ts';
 import {manageHookConfig} from '../agents/hook-install.ts';
-import {commandLine} from '../agents/launcher.ts';
+import {addClaudeDir, claudeDirs, removeClaudeDir} from '../agents/claude-dirs.ts';
+import {commandLine, shellJoin} from '../agents/launcher.ts';
 import {BrainError, KINDS, type Domain, type Kind} from '../core/models.ts';
+import {installHardeningCatalog} from '../hardening/catalog.ts';
+import {installCatalogLinks, installScaffoldCatalog} from '../scaffold/catalog.ts';
+import {
+  approveFile,
+  hardeningOverview,
+  lockFromApp,
+  saveHardeningSettings,
+  savePatterns,
+  verifyFromApp,
+} from '../hardening/project.ts';
+import {projectRoot} from '../scaffold/plan.ts';
+import {scaffoldOverview} from '../scaffold/overview.ts';
+import {saveFeatureTemplate} from '../scaffold/save.ts';
+import {quietShell, runStarter, starterPreview, starters} from '../scaffold/starter.ts';
 
 const publicDir = resolve(dirname(fileURLToPath(import.meta.url)), '../../public');
 function json(res: ServerResponse, status: number, payload: unknown) {
@@ -166,6 +181,9 @@ export function createBrainHttpServer(db: BrainDB) {
   const started = Date.now();
   seedGlobalStyles(db);
   installCatalogAdditions(db);
+  installHardeningCatalog(db);
+  installScaffoldCatalog(db);
+  installCatalogLinks(db);
   if (!db.db.prepare('SELECT 1 FROM meta WHERE key=?').get(globalCatalogMarker)) {
     archiveSamples(db);
     installArchitectureStyles(db);
@@ -336,6 +354,90 @@ export function createBrainHttpServer(db: BrainDB) {
           const folder = x.folder ? onboardingFolder(x.folder, true) : undefined;
           return json(res, 200, scanGaps(db, x.recordIds, folder));
         }
+        // User-only actions: only the app's own page may call them. Browsers always send both
+        // headers on fetch; a local agent's plain request does not.
+        const appOnly = () =>
+          !!req.headers.origin && req.headers['sec-fetch-site'] === 'same-origin';
+        const scaffoldMatch = path.match(/^\/api\/projects\/([a-f0-9-]{36})\/scaffolds(\/save)?$/);
+        if (scaffoldMatch && method === 'GET' && !scaffoldMatch[2]) {
+          return json(res, 200, scaffoldOverview(db, scaffoldMatch[1]));
+        }
+        if (scaffoldMatch && method === 'POST' && scaffoldMatch[2]) {
+          if (!appOnly()) {
+            return json(res, 403, {
+              error: 'USER_ONLY',
+              message: 'Templates are saved in the Personal Brain app by the user.',
+            });
+          }
+          const id = scaffoldMatch[1];
+          const saved = saveFeatureTemplate(db, id, projectRoot(db, id), await body(req));
+          return json(res, 201, {
+            key: saved.keyId,
+            version: saved.version,
+            files: saved.scaffold?.files?.length || 0,
+          });
+        }
+        if (path === '/api/starters' && method === 'GET') {
+          return json(
+            res,
+            200,
+            starters(db).map((r) => ({
+              key: r.keyId,
+              title: r.title,
+              summary: r.summary,
+              firstFeature: r.scaffold?.firstFeature || null,
+            })),
+          );
+        }
+        if (
+          (path === '/api/starters/preview' || path === '/api/starters/run') &&
+          method === 'POST'
+        ) {
+          if (!appOnly()) {
+            return json(res, 403, {
+              error: 'USER_ONLY',
+              message: 'New services are started in the Personal Brain app by the user.',
+            });
+          }
+          const x = await body(req);
+          if (path === '/api/starters/preview') {
+            const p = starterPreview(db, x.starter, x.name, x.parent);
+            return json(res, 200, {dir: p.dir, command: p.command, steps: p.steps});
+          }
+          return json(res, 201, runStarter(db, x, quietShell));
+        }
+        const hardeningMatch = path.match(
+          /^\/api\/projects\/([a-f0-9-]{36})\/hardening(?:\/(patterns|approve|lock|verify))?$/,
+        );
+        if (hardeningMatch) {
+          const [, id, action] = hardeningMatch;
+          if (method === 'GET' && !action) {
+            return json(res, 200, hardeningOverview(db, id));
+          }
+          // User-only actions: only the app's own page may call them. Browsers always send both
+          // headers on fetch; a local agent's plain request does not.
+          if (!appOnly()) {
+            return json(res, 403, {
+              error: 'USER_ONLY',
+              message: 'Project hardening changes are made in the Personal Brain app by the user.',
+            });
+          }
+          if (method === 'PUT' && !action) {
+            return json(res, 200, saveHardeningSettings(db, id, (await body(req)).hardening));
+          }
+          if (method === 'PUT' && action === 'patterns') {
+            return json(res, 200, savePatterns(db, id, (await body(req)).patterns ?? null));
+          }
+          if (method === 'POST' && action === 'approve') {
+            return json(res, 200, approveFile(db, id, (await body(req)).fingerprint));
+          }
+          if (method === 'POST' && action === 'lock') {
+            return json(res, 200, lockFromApp(db, id));
+          }
+          if (method === 'POST' && action === 'verify') {
+            return json(res, 200, verifyFromApp(db, id));
+          }
+        }
         const repositoryMatch = path.match(/^\/api\/projects\/([a-f0-9-]{36})\/repository$/);
         if (repositoryMatch && method === 'GET') {
           const id = repositoryMatch[1];
@@ -492,7 +594,23 @@ export function createBrainHttpServer(db: BrainDB) {
             claude: manageHookConfig('status', 'claude'),
             codex: manageHookConfig('status', 'codex'),
             opencode: manageHookConfig('status', 'opencode'),
+            claudeDirs: claudeDirs(db).map((d) => ({
+              ...d,
+              command: shellJoin([
+                'personal-brain',
+                'connect',
+                'claude',
+                ...(d.source === 'default' ? [] : ['--config-dir', d.dir]),
+              ]),
+            })),
           });
+        }
+        if (path === '/api/activation/claude-dirs' && method === 'POST') {
+          return json(res, 201, {dir: addClaudeDir(db, (await body(req)).dir)});
+        }
+        if (path === '/api/activation/claude-dirs' && method === 'DELETE') {
+          removeClaudeDir(db, (await body(req)).dir);
+          return json(res, 200, {ok: true});
         }
         if (path === '/api/domains' && method === 'GET') {
           return json(res, 200, db.domains());
@@ -573,12 +691,19 @@ export function createBrainHttpServer(db: BrainDB) {
           const x = await body(req);
           return json(res, 200, rollbackStandardsMigration(db, x.migrationId));
         }
+        if (path === '/api/review-findings/decision' && method === 'POST') {
+          return json(res, 200, db.recordReviewDecisions(await body(req)));
+        }
         if (path === '/api/catalog-upgrade' && method === 'GET') {
           return json(res, 200, catalogUpgradePreview(db));
         }
         if (path === '/api/catalog-upgrade' && method === 'POST') {
           const x = await body(req);
-          return json(res, 200, applyCatalogUpgrade(db, x.id, x.expectedVersion));
+          return json(
+            res,
+            200,
+            applyCatalogUpgrade(db, x.id, x.expectedVersion, x.replaceEdits === true),
+          );
         }
         if (path === '/api/items' && method === 'POST') {
           return json(res, 201, db.create(await body(req)));

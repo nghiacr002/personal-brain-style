@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {linkedWorktree} from '../src/instructions/artifact-review.ts';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {BrainDB} from '../src/core/database.ts';
@@ -125,6 +127,19 @@ test('a manual pass counts only with proof; file proofs are checked; unclaimed r
       )
       .get() as {n: number};
     assert.equal(linked.n, 1);
+    // The task ID a review covers is kept with the report; a malformed one is refused.
+    const tagged = await callTool(db, 'brain_review', {
+      projectId: p.id,
+      instructionSetId: set.instructionSetId,
+      workItem: 'T5.1',
+    });
+    assert.equal(JSON.parse(tagged.content[0].text).workItem, 'T5.1');
+    const badItem = await callTool(db, 'brain_review', {
+      projectId: p.id,
+      instructionSetId: set.instructionSetId,
+      workItem: 'T5.1; rm -rf',
+    });
+    assert.equal(badItem.isError, true);
   } finally {
     db.close();
     rmSync(dir, {recursive: true, force: true});
@@ -146,4 +161,40 @@ test('agents get records without shared boilerplate or sections that repeat othe
     /PREFERRED OUTCOMES\n- One/,
     'a section that differs from the field stays',
   );
+});
+
+test('a file proof from a git worktree of the linked repository is read from that worktree', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pb-wt-'));
+  const repo = join(dir, 'repo'),
+    wt = join(dir, 'wt');
+  const db = new BrainDB(join(dir, 'brain.sqlite'));
+  try {
+    const sh = (cwd: string, ...a: string[]) =>
+      execFileSync('git', a, {
+        cwd,
+        stdio: 'ignore',
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: 't',
+          GIT_AUTHOR_EMAIL: 't@t',
+          GIT_COMMITTER_NAME: 't',
+          GIT_COMMITTER_EMAIL: 't@t',
+        },
+      });
+    mkdirSync(repo);
+    sh(repo, 'init', '-q', '-b', 'main');
+    writeFileSync(join(repo, 'README.md'), 'base\n');
+    sh(repo, 'add', '.');
+    sh(repo, 'commit', '-qm', 'base');
+    sh(repo, 'worktree', 'add', '-q', '-b', 'task/x', wt);
+    writeFileSync(join(wt, 'report.md'), 'Verification: all passed\n');
+    // The main checkout does not have the worker's file; only the worktree does.
+    assert.equal(linkedWorktree(realpathSync(repo), wt), realpathSync(wt));
+    assert.equal(linkedWorktree(realpathSync(repo), repo), undefined);
+    assert.equal(linkedWorktree(realpathSync(repo), dir), undefined);
+    assert.equal(linkedWorktree(realpathSync(repo), 'relative/path'), undefined);
+  } finally {
+    db.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
 });

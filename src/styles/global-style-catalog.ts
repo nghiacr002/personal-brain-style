@@ -5217,6 +5217,12 @@ export const catalogDomains = [
     name: 'Writing documents',
     combinable: true,
   },
+  // Default home for anything saved without a capability.
+  {
+    id: 'general',
+    name: 'My Behavior',
+    combinable: true,
+  },
 ];
 
 // Persona tags are dropped from every catalog record, including language standards and updates.

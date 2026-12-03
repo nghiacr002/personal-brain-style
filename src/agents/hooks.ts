@@ -16,7 +16,7 @@ import {LESSON_TYPES, type BrainRecord, type Domain} from '../core/models.ts';
 
 /** Personal Brain supplies context; it never starts a second LLM turn. */
 export type AgentKind = 'claude' | 'codex' | 'opencode';
-export type HookPhase = 'session' | 'prompt' | 'tool' | 'gate' | 'done';
+export type HookPhase = 'session' | 'prompt' | 'tool' | 'gate' | 'done' | 'subagent';
 /**
  * Tool-use signal for "did this working session use the styles": an edit marks real work, a
  * brain_get/brain_prepare marks a style load. Names differ by host: Claude Edit/Write, Codex
@@ -487,7 +487,7 @@ export function taskContext(
 }
 
 export function formatHookOutput(
-  event: 'SessionStart' | 'UserPromptSubmit',
+  event: 'SessionStart' | 'UserPromptSubmit' | 'SubagentStart',
   context: string | null,
 ): string {
   if (!context) {
@@ -570,8 +570,12 @@ export function executeHook(db: BrainDB, agent: AgentKind, phase: HookPhase) {
         ? (input as Record<string, unknown>)
         : {};
     const cwd = typeof obj.cwd === 'string' ? obj.cwd : process.cwd();
-    const sessionId =
+    const parent =
       [obj.session_id, obj.thread_id].find((id): id is string => typeof id === 'string') ?? null;
+    // A subagent is its own session: its loads and its edit gate never borrow the parent's.
+    const subagent = typeof obj.agent_id === 'string' && obj.agent_id ? obj.agent_id : null;
+    const sessionId =
+      parent && subagent ? `${parent.slice(0, 60)}/${subagent.slice(0, 39)}` : parent;
     const runId = sessionId ? `${agent}:${sessionId.slice(0, 100)}` : `${agent}:hook:unlinked`;
     const deny = (reason: string) =>
       process.stdout.write(
@@ -742,6 +746,32 @@ export function executeHook(db: BrainDB, agent: AgentKind, phase: HookPhase) {
           metadata: {projectId: projectId || null, tool: String(obj.tool_name).slice(0, 80)},
         });
       }
+      return;
+    }
+    if (phase === 'subagent') {
+      // Subagents miss SessionStart and UserPromptSubmit: give them the same start context.
+      const always = alwaysStyles(db, agent, sessionId, projectId, true);
+      const hardening = hardeningNote(db, hardeningState(db, projectId, root), agent, projectId);
+      const scaffolds = scaffoldNote(db, projectId, root);
+      const context =
+        'You are a subagent: these Personal Brain instructions apply to your part of the task too, including the format of any document you write.\n\n' +
+        startupContext(db, projectId) +
+        (hardening ? '\n\n' + hardening : '') +
+        (scaffolds ? '\n\n' + scaffolds : '') +
+        toolHint(agent) +
+        (sessionId
+          ? `\nSession link: pass threadId "${sessionId.slice(0, 100)}" on every Personal Brain MCP call, so the calls are traced to this subagent.`
+          : '') +
+        (always ? '\n\n' + always : '');
+      db.trace({
+        agent,
+        channel: 'hook',
+        eventType: 'hook.subagent.context',
+        outcome: 'emitted',
+        runId,
+        metadata: {contextChars: context.length, projectId, sessionLinked: !!sessionId},
+      });
+      process.stdout.write(formatHookOutput('SubagentStart', context) + '\n');
       return;
     }
     const refresh = instructionRefreshContext(db, agent, phase, sessionId, projectId);

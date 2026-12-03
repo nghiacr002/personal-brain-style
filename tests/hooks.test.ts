@@ -717,6 +717,22 @@ test('always-apply styles reach Claude at session start and gate edits until loa
       recordVersions: {[record.id]: current.version},
     });
     assert.equal(codex('gate', {tool_name: 'apply_patch', tool_input: {command: 'x'}}), '');
+    // A subagent gets the start context and its own session: the parent's loads do not count.
+    invoke('tool', {tool_name: 'mcp__personal-brain__brain_get', tool_input: {id: record.id}});
+    assert.equal(invoke('gate', {tool_name: 'Edit'}), '', 'the parent has loaded it');
+    const sub = JSON.parse(invoke('subagent', {agent_id: 'a1', agent_type: 'core-backend'}));
+    assert.equal(sub.hookSpecificOutput.hookEventName, 'SubagentStart');
+    const subText = sub.hookSpecificOutput.additionalContext as string;
+    assert.match(subText, /You are a subagent/);
+    assert.match(subText, /threadId "s1\/a1"/);
+    assert.ok(subText.includes(record.id), 'always-apply styles reach the subagent');
+    assert.ok(denied(invoke('gate', {tool_name: 'Edit', agent_id: 'a1'})), 'subagent must load');
+    invoke('tool', {
+      tool_name: 'mcp__personal-brain__brain_get',
+      tool_input: {id: record.id},
+      agent_id: 'a1',
+    });
+    assert.equal(invoke('gate', {tool_name: 'Edit', agent_id: 'a1'}), '');
   } finally {
     db.close();
     rmSync(dir, {recursive: true, force: true});

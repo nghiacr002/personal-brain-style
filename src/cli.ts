@@ -9,7 +9,7 @@ import {createBrainHttpServer} from './server/http.ts';
 import {autoLearnFromProjects, LEARNING_CHECK_MINUTES} from './instructions/project-learning.ts';
 import {syncExports} from './projects/handoff.ts';
 import {mcpMain, MCP_PROTOCOL_VERSION} from './agents/mcp.ts';
-import {executeHook, simulateHook} from './agents/hooks.ts';
+import {executeHook, simulateHook, type HookPhase} from './agents/hooks.ts';
 import {manageHookConfig} from './agents/hook-install.ts';
 import {connectAgent, mcpAddArgs, shellJoin} from './agents/launcher.ts';
 import {normalizeClaudeDir} from './agents/claude-dirs.ts';
@@ -130,16 +130,12 @@ if (arg === 'desktop') {
   const phase = process.argv[4];
   if (
     !['claude', 'codex', 'opencode'].includes(agent) ||
-    !['session', 'prompt', 'tool', 'gate', 'done'].includes(phase)
+    !['session', 'prompt', 'tool', 'gate', 'done', 'subagent'].includes(phase)
   ) {
-    console.error('Usage: hook claude|codex|opencode session|prompt|tool|gate|done');
+    console.error('Usage: hook claude|codex|opencode session|prompt|tool|gate|done|subagent');
     process.exitCode = 2;
   } else {
-    executeHook(
-      db,
-      agent as 'claude' | 'codex' | 'opencode',
-      phase as 'session' | 'prompt' | 'tool' | 'gate' | 'done',
-    );
+    executeHook(db, agent as 'claude' | 'codex' | 'opencode', phase as HookPhase);
   }
   db.close();
 } else if (arg === 'connect' || arg === 'disconnect') {

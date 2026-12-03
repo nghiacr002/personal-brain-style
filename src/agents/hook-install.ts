@@ -43,7 +43,7 @@ function baseArgv(opts: InstallOptions) {
 }
 export function hookCommand(
   agent: Agent,
-  phase: 'session' | 'prompt' | 'tool' | 'gate' | 'done',
+  phase: 'session' | 'prompt' | 'tool' | 'gate' | 'done' | 'subagent',
   opts: InstallOptions = {},
 ) {
   const base = baseArgv(opts);
@@ -89,7 +89,14 @@ function own(entry: unknown): boolean {
 // Own commands are tagged with a benign statusMessage to make safe removal deterministic.
 function stripOwn(config: HookConfig) {
   const hooks = ensureHooks(config);
-  for (const event of ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'PreToolUse', 'Stop']) {
+  for (const event of [
+    'SessionStart',
+    'UserPromptSubmit',
+    'PostToolUse',
+    'PreToolUse',
+    'Stop',
+    'SubagentStart',
+  ]) {
     const list = hooks[event];
     if (!Array.isArray(list)) {
       continue;
@@ -122,6 +129,7 @@ function add(config: HookConfig, agent: Agent, opts: InstallOptions) {
     ['PostToolUse', 'tool'],
     ['PreToolUse', 'gate'],
     ['Stop', 'done'],
+    ['SubagentStart', 'subagent'],
   ] as const) {
     const handler: JsonObject = {
       type: 'command',

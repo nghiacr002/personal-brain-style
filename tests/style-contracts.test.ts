@@ -31,7 +31,12 @@ test('style contracts migrate once, stay project scoped and reach agent review',
       assignments: [{recordId: drawing.id, override: null}],
     });
     const result = await callTool(db, 'brain_get', {id: drawing.id, projectId: p.id});
-    assert.match(result.content[0].text, /reviewCriteria/);
+    // Review criteria reach the agent as checklist items of the style.
+    const got = JSON.parse(result.content[0].text);
+    const own = got.requirementChecklist.find((g: {recordId: string}) => g.recordId === drawing.id);
+    assert.ok(
+      drawing.reviewCriteria!.every((c) => own.items.some((i: {label: string}) => i.label === c)),
+    );
     const review = db.evaluate('artifact', 'architecture', p.id);
     assert.equal(review.compliance, 'manual-review-required');
     assert.equal(review.manualReviews[0].recordId, drawing.id);

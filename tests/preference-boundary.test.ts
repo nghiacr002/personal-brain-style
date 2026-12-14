@@ -216,7 +216,10 @@ test('PB-06/PB-07 read-only resolution matches preparation and rejects changed c
     );
     assert.equal(f.db.db.prepare('SELECT count(*) n FROM meta').get()!.n, before);
     const set = prepareInstructions(f.db, p.id, args);
-    assert.deepEqual(remote.records, set.records);
+    // The MCP view is slimmed for agents; the same records at the same versions.
+    const versions = (records: {id: string; version: number}[]) =>
+      records.map((x) => [x.id, x.version]);
+    assert.deepEqual(versions(remote.records), versions(set.records));
     assert.throws(
       () =>
         checkInstructionSet(f.db, p.id, {

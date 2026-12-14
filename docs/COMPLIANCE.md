@@ -16,7 +16,7 @@ Use stable `req-` IDs. The editor and `brain_update_project_style` accept these 
 1. Discover and load the current project styles, required links and relevant skills.
 2. Reconcile required outputs before selecting tools. HTML cannot replace a required `.drawio` deliverable.
 3. Perform the work and inspect actual artifacts.
-4. Call `brain_review` with the current project's applicable style IDs and evidence bound to the IDs/versions from `requirementChecklist`:
+4. Call `brain_review` with the current project's applicable style IDs and evidence bound to the IDs/versions from `requirementChecklist`. Over MCP the checklist is grouped by style: each group carries `recordId`, `recordVersion` and `style` once, its `items` (requirement and review criterion IDs and labels), and `notApplicable` item IDs. A style's `requirements` and `reviewCriteria` appear only there, not repeated in the record. Within one `threadId`, later calls return a short `complianceInstructions` reminder; `brain_bootstrap` returns the full text again.
 
 ```json
 {

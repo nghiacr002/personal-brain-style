@@ -4,6 +4,7 @@ import {reviewArtifacts} from '../instructions/artifact-review.ts';
 import {requirementChecklist} from '../core/requirements.ts';
 import {
   complianceInstructions,
+  complianceReminder,
   readOnlyComplianceInstructions,
 } from '../instructions/compliance.ts';
 import {readRepositoryEvidence} from '../projects/repository-evidence.ts';
@@ -46,7 +47,8 @@ type ToolResult = {isError?: boolean; content: Array<{type: string; text: string
 
 const text = (value: unknown): ToolResult => ({
   content: [
-    {type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2)},
+    // Compact JSON: indentation was a sixth of a prepared instruction set and agents parse it anyway.
+    {type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value)},
   ],
 });
 const errorText = (error: unknown): ToolResult => ({
@@ -108,8 +110,91 @@ const requirementsSchema = {
   ),
 };
 
-function compactRecords<T extends {records: BrainRecord[]}>(result: T): T {
-  return {...result, records: result.records.map(compactForAgent)};
+// Bookkeeping an agent never acts on, link conditions already resolved, and the requirement
+// and review criterion lists the checklist carries. Empty values are left out too.
+const NOT_FOR_AGENTS = new Set([
+  'tags',
+  'priority',
+  'status',
+  'backend',
+  'createdAt',
+  'updatedAt',
+  'compatibility',
+  'source',
+  'supportingLinks',
+  'requirements',
+  'reviewCriteria',
+]);
+function forAgent(record: BrainRecord) {
+  return Object.fromEntries(
+    Object.entries(compactForAgent(record)).filter(
+      ([key, value]) =>
+        !NOT_FOR_AGENTS.has(key) &&
+        value !== null &&
+        value !== undefined &&
+        !(Array.isArray(value) && !value.length),
+    ),
+  );
+}
+
+type ChecklistItem = ReturnType<typeof requirementChecklist>[number];
+/**
+ * The checklist grouped by style: recordId, recordVersion and the style title once per style
+ * instead of on every item, applicable items without the default flags, and items that do not
+ * apply as IDs only. brain_review evidence still takes recordId, recordVersion and the item id.
+ */
+export function groupChecklist(items: ChecklistItem[]) {
+  const groups = new Map<
+    string,
+    {
+      recordId: string;
+      recordVersion: number;
+      style: string;
+      items: Record<string, unknown>[];
+      notApplicable?: string[];
+    }
+  >();
+  for (const {recordId, recordVersion, style, applicability, optional, ...item} of items) {
+    const group = groups.get(recordId) ?? {recordId, recordVersion, style, items: []};
+    groups.set(recordId, group);
+    if (applicability === 'not_applicable') {
+      (group.notApplicable ??= []).push(item.id);
+    } else {
+      group.items.push({
+        ...item,
+        ...(optional ? {optional} : {}),
+        ...(applicability !== 'applicable' ? {applicability} : {}),
+      });
+    }
+  }
+  return [...groups.values()];
+}
+
+function forAgents<T extends {records: BrainRecord[]; requirementChecklist: ChecklistItem[]}>(
+  result: T,
+) {
+  return {
+    ...result,
+    records: result.records.map(forAgent),
+    requirementChecklist: groupChecklist(result.requirementChecklist),
+  };
+}
+
+// The full rules go to each thread once per server process; later calls in that thread get the
+// short reminder, so a compacted conversation still keeps the essentials. A call without a
+// threadId, a new thread or a subagent (its own threadId) always gets the full text.
+const COMPLIANCE_REPEAT = `${complianceReminder} The full complianceInstructions were returned earlier in this thread; brain_bootstrap returns them again.`;
+const complianceThreads = new Set<string>();
+function complianceFor(args: Record<string, unknown>) {
+  const thread = typeof args.threadId === 'string' ? args.threadId.slice(0, 200) : '';
+  if (!thread) {
+    return complianceInstructions;
+  }
+  if (complianceThreads.has(thread)) {
+    return COMPLIANCE_REPEAT;
+  }
+  complianceThreads.add(thread);
+  return complianceInstructions;
 }
 
 export function tools() {
@@ -713,14 +798,20 @@ export async function callTool(
           throw new BrainError('Explicit projectId required');
         }
         return text(
-          compactRecords({...resolveInstructions(db, projectId, args), complianceInstructions}),
+          forAgents({
+            ...resolveInstructions(db, projectId, args),
+            complianceInstructions: complianceFor(args),
+          }),
         );
       case 'brain_prepare':
         if (!projectId) {
           throw new BrainError('Explicit projectId required');
         }
         return text(
-          compactRecords({...prepareInstructions(db, projectId, args), complianceInstructions}),
+          forAgents({
+            ...prepareInstructions(db, projectId, args),
+            complianceInstructions: complianceFor(args),
+          }),
         );
       case 'brain_bootstrap':
         return text(db.bootstrap(3500, projectId) + '\n\n' + complianceInstructions);
@@ -758,10 +849,10 @@ export async function callTool(
         }
         const inventory = installedSkills(folder);
         return text({
-          ...compactForAgent(r),
-          complianceInstructions,
-          requirementChecklist: requirementChecklist([r, ...linked]),
-          requiredLinked: linked.map(compactForAgent),
+          ...forAgent(r),
+          complianceInstructions: complianceFor(args),
+          requirementChecklist: groupChecklist(requirementChecklist([r, ...linked])),
+          requiredLinked: linked.map(forAgent),
           skillAvailability: skillReferences(
             [r, ...linked],
             inventory.skills,
@@ -817,7 +908,10 @@ export async function callTool(
           ) {
             throw new BrainError('Invalid artifact text');
           }
-          return text({...reviewArtifacts(db, projectId, args), complianceInstructions});
+          return text({
+            ...reviewArtifacts(db, projectId, args),
+            complianceInstructions: complianceFor(args),
+          });
         }
         if (typeof args.content !== 'string') {
           throw new BrainError('Text review requires content');
@@ -1092,9 +1186,9 @@ export async function mcpMain(db: BrainDB, chatProjectId?: string) {
                 .requiredRecords([record], chatProjectId)
                 .filter((r) => r.id !== record.id);
               result = text({
-                ...record,
-                requiredLinked: linked,
-                requirementChecklist: requirementChecklist([record, ...linked]),
+                ...forAgent(record),
+                requiredLinked: linked.map(forAgent),
+                requirementChecklist: groupChecklist(requirementChecklist([record, ...linked])),
                 complianceInstructions,
                 skillLoading:
                   'External skills are references only. This connection does not read local skill files or execute CLI skills.',
@@ -1116,7 +1210,7 @@ export async function mcpMain(db: BrainDB, chatProjectId?: string) {
                 if (info.complianceInstructions) {
                   info.complianceInstructions = readOnlyComplianceInstructions;
                 }
-                payload.content[0].text = JSON.stringify(info, null, 2);
+                payload.content[0].text = JSON.stringify(info);
               } catch {
                 payload.content[0].text = payload.content[0].text.replaceAll(
                   complianceInstructions,

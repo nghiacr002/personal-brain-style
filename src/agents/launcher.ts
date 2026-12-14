@@ -1,5 +1,5 @@
 import {spawnSync} from 'node:child_process';
-import {appendFileSync, existsSync, readFileSync, statSync} from 'node:fs';
+import {appendFileSync, existsSync, readFileSync, statSync, writeFileSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {delimiter, dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -111,6 +111,28 @@ export function approveCodexTools(file: string) {
   return missing;
 }
 
+// Codex starts MCP servers with a cleaned environment, so a worker's PB_HOME or PB_PROJECT_ID
+// reached the hooks but not the server, and the two read different libraries. env_vars
+// passes them through by name. Returns false when absent or already set (the user's value wins).
+export const CODEX_FORWARDED_ENV = ['PB_HOME', 'PB_PROJECT_ID'];
+export function forwardCodexEnv(file: string) {
+  const text = existsSync(file) ? readFileSync(file, 'utf8') : '';
+  const header = /^\[mcp_servers\.personal-brain\]\r?\n/m.exec(text);
+  if (!header) {
+    return false;
+  }
+  const start = header.index + header[0].length;
+  const next = text.slice(start).search(/^\[/m);
+  if (/^env_vars\s*=/m.test(text.slice(start, next < 0 ? undefined : start + next))) {
+    return false;
+  }
+  writeFileSync(
+    file,
+    `${text.slice(0, start)}env_vars = ${JSON.stringify(CODEX_FORWARDED_ENV)}\n${text.slice(start)}`,
+  );
+  return true;
+}
+
 type Step = {step: string; ok: boolean; detail: string};
 // One command per agent: hooks (or the OpenCode plugin) plus MCP registration through the agent's own CLI.
 // Windows npm shims (.cmd) cannot be spawned without a shell; executable() resolves them to node + script.
@@ -203,6 +225,11 @@ export function connectAgent(
         step: 'approvals',
         ok: true,
         detail: `${CODEX_APPROVED_TOOLS.join(', ')} run without approval in ${config}${added.length ? '' : ' (no change)'}`,
+      });
+      steps.push({
+        step: 'environment',
+        ok: true,
+        detail: `the server receives ${CODEX_FORWARDED_ENV.join(' and ')} from the worker${forwardCodexEnv(config) ? '' : ' (no change)'}`,
       });
     } catch (e) {
       steps.push({

@@ -3,7 +3,13 @@ import assert from 'node:assert/strict';
 import {mkdtempSync, rmSync, readFileSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {commandLine, connectAgent, launcher, mcpAddArgs} from '../src/agents/launcher.ts';
+import {
+  commandLine,
+  connectAgent,
+  launcher,
+  mcpAddArgs,
+  forwardCodexEnv,
+} from '../src/agents/launcher.ts';
 
 const npx = '/Users/a/.npm/_npx/1a2b/node_modules/personal-brain-style/dist/src/agents';
 const global = '/usr/local/lib/node_modules/personal-brain-style/dist/src/agents';
@@ -82,5 +88,31 @@ test('connect installs hooks and registers MCP through the agent CLI; disconnect
     assert.doesNotMatch(toml, /brain_remember|brain_feedback|brain_forget/);
   } finally {
     rmSync(home, {recursive: true, force: true});
+  }
+});
+
+test('Codex passes PB_HOME and PB_PROJECT_ID to the MCP server, once, keeping a user value', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pb-codex-env-'));
+  try {
+    const file = join(dir, 'config.toml');
+    // As written by "codex mcp add": the server table, followed by another table.
+    writeFileSync(
+      file,
+      '[mcp_servers.personal-brain]\ncommand = "node"\nargs = ["cli.ts", "mcp", "codex"]\n\n[mcp_servers.personal-brain.tools.brain_get]\napproval_mode = "approve"\n',
+    );
+    assert.equal(forwardCodexEnv(file), true);
+    assert.equal(forwardCodexEnv(file), false, 'added once');
+    const toml = readFileSync(file, 'utf8');
+    assert.match(
+      toml,
+      /^\[mcp_servers\.personal-brain\]\nenv_vars = \["PB_HOME","PB_PROJECT_ID"\]\ncommand/m,
+    );
+    assert.equal(toml.match(/env_vars/g)?.length, 1);
+    writeFileSync(file, '[mcp_servers.personal-brain]\ncommand = "node"\nenv_vars = ["X"]\n');
+    assert.equal(forwardCodexEnv(file), false, 'a value the user set is kept');
+    writeFileSync(file, '[mcp_servers.other]\ncommand = "x"\n');
+    assert.equal(forwardCodexEnv(file), false, 'no server table: nothing to change');
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
   }
 });

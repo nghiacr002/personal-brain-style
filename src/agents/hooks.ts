@@ -658,6 +658,18 @@ export function executeHook(db: BrainDB, agent: AgentKind, phase: HookPhase) {
       }
       return;
     }
+    // PB_STRICT=1 is for unattended workers (factories, CI): nobody watches, so the edit gate
+    // never gives way, shell commands wait for the styles too, and a gap blocks instead of passing.
+    const unattended = process.env.PB_STRICT === '1';
+    const gated = toolSignal(obj.tool_name) === 'work' || (unattended && obj.tool_name === 'Bash');
+    if (unattended && phase === 'gate' && gated && (!projectId || !sessionId)) {
+      deny(
+        !projectId
+          ? 'Personal Brain (PB_STRICT): this folder is not registered with a project. Commit its .personal-brain.json or set PB_PROJECT_ID, then retry; report BLOCKED if you cannot.'
+          : 'Personal Brain (PB_STRICT): the host sent no session ID, so loaded styles cannot be checked. Report BLOCKED.',
+      );
+      return;
+    }
     if (!projectId) {
       // Unregistered folder: no styles, no gate. The session learns why once.
       if (phase === 'session') {
@@ -668,13 +680,13 @@ export function executeHook(db: BrainDB, agent: AgentKind, phase: HookPhase) {
     db.project(projectId);
     if (phase === 'gate') {
       // Every host: file edits wait until this task's styles are loaded at their current version.
-      if (!sessionId || toolSignal(obj.tool_name) !== 'work') {
+      if (!sessionId || !gated) {
         told();
         return;
       }
-      let strict = false;
+      let strict = unattended;
       try {
-        strict = hardeningState(db, projectId, root).status !== 'off';
+        strict ||= hardeningState(db, projectId, root).status !== 'off';
       } catch {
         strict = true;
       }

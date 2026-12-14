@@ -788,3 +788,63 @@ test('an agent roles playbook reaches and gates only its lead agent, never the w
     rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test('PB_STRICT: the gate never gives way, gates the shell, and blocks unregistered folders', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pb-strict-'));
+  const loose = mkdtempSync(join(tmpdir(), 'pb-strict-unlinked-'));
+  const db = new BrainDB(join(dir, 'brain.sqlite'));
+  try {
+    seed(db);
+    const record = db.scopedRecords().find((r) => r.kind === 'preference')!;
+    db.update(record.id, {...record, alwaysApply: true}, record.version);
+    linkFolder(db, dir, [record.id]);
+    const invoke = (cwd: string, strict: boolean, input: Record<string, unknown>) => {
+      const result = spawnSync(
+        process.execPath,
+        [resolve('scripts/run.mjs'), resolve('src/cli.ts'), 'hook', 'claude', 'gate'],
+        {
+          cwd,
+          env: {...process.env, PB_HOME: dir, PB_PROJECT_ID: '', PB_STRICT: strict ? '1' : ''},
+          input: JSON.stringify({cwd, ...input}),
+          encoding: 'utf8',
+        },
+      );
+      assert.equal(result.status, 0, result.stderr);
+      const out = result.stdout.trim();
+      return out ? (JSON.parse(out).hookSpecificOutput.permissionDecisionReason as string) : '';
+    };
+    const write = {session_id: 's-strict', tool_name: 'Write', tool_input: {file_path: 'a.txt'}};
+    const shell = {
+      session_id: 's-strict',
+      tool_name: 'Bash',
+      tool_input: {command: 'echo hi > a.txt'},
+    };
+    for (let i = 0; i < 4; i++) {
+      assert.ok(invoke(dir, true, write), `strict denial ${i + 1} holds`);
+    }
+    assert.ok(invoke(dir, true, shell), 'the shell waits for the styles too');
+    assert.equal(
+      invoke(dir, false, {...shell, session_id: 's-loose'}),
+      '',
+      'not without PB_STRICT',
+    );
+    assert.match(invoke(loose, true, write), /not registered/);
+    assert.equal(invoke(loose, false, write), '', 'unregistered stays open without PB_STRICT');
+    assert.match(invoke(dir, true, {tool_name: 'Write'}), /no session ID/);
+    db.trace({
+      agent: 'claude',
+      channel: 'mcp',
+      runId: 'claude:s-strict',
+      eventType: 'mcp.brain_get',
+      outcome: 'success',
+      recordIds: [record.id],
+      recordVersions: {[record.id]: db.get(record.id)!.version},
+    });
+    assert.equal(invoke(dir, true, write), '', 'loaded: edits pass');
+    assert.equal(invoke(dir, true, shell), '', 'and so does the shell');
+  } finally {
+    db.close();
+    rmSync(dir, {recursive: true, force: true});
+    rmSync(loose, {recursive: true, force: true});
+  }
+});

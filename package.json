@@ -1,6 +1,6 @@
 {
   "name": "personal-brain-style",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "type": "module",
   "description": "Your working preferences, applied consistently across AI tools. Local preference studio with discovery and MCP integrations.",
   "license": "MIT",

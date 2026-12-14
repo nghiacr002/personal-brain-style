@@ -223,7 +223,7 @@ if (arg === 'desktop') {
   } else if (action === 'export') {
     console.log(
       JSON.stringify(
-        db.listTrace({includeDemo: process.argv.includes('--demo'), limit: 500}),
+        db.listTrace({includeDemo: process.argv.includes('--demo'), all: true}),
         null,
         2,
       ),
@@ -293,9 +293,9 @@ if (arg === 'desktop') {
       {
         schema: 'personal-brain-style/1',
         exportedAt: new Date().toISOString(),
-        records: db.list({limit: 300}),
+        records: db.allRecords(),
         projects: db.projects(),
-        feedback: db.listFeedback(),
+        feedback: db.listFeedback(undefined, true),
       },
       null,
       2,

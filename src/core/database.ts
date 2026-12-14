@@ -672,6 +672,12 @@ export class BrainDB {
       return candidates.size;
     });
   }
+  /** Every record, shared and project-scoped, archived included: for full exports. */
+  allRecords(): BrainRecord[] {
+    return (
+      this.db.prepare('SELECT snapshot FROM records ORDER BY rowid').all() as {snapshot: string}[]
+    ).map((r) => this.parse(r.snapshot));
+  }
   list(
     filter: {
       projectId?: string;
@@ -2692,10 +2698,11 @@ export class BrainDB {
         : null,
     };
   }
-  listFeedback(projectId?: string): Feedback[] {
+  listFeedback(projectId?: string, all = false): Feedback[] {
+    const limit = all ? -1 : 200; // SQLite: LIMIT -1 means no limit
     return projectId
-      ? this.feedbackRows('WHERE project_id=? ORDER BY created_at DESC LIMIT 200', projectId)
-      : this.feedbackRows('ORDER BY created_at DESC LIMIT 200');
+      ? this.feedbackRows(`WHERE project_id=? ORDER BY created_at DESC LIMIT ${limit}`, projectId)
+      : this.feedbackRows(`ORDER BY created_at DESC LIMIT ${limit}`);
   }
   private feedbackRows(where: string, ...params: string[]): Feedback[] {
     return (
@@ -2817,6 +2824,7 @@ export class BrainDB {
       recordId?: string;
       includeDemo?: boolean;
       limit?: number;
+      all?: boolean;
     } = {},
   ) {
     const filters: string[] = [];
@@ -2849,7 +2857,7 @@ export class BrainDB {
       filters.push('instr(record_ids,?) > 0');
       args.push(JSON.stringify(filter.recordId).slice(1, -1));
     }
-    args.push(Math.min(500, Math.max(1, Number(filter.limit) || 150)));
+    args.push(filter.all ? -1 : Math.min(500, Math.max(1, Number(filter.limit) || 150)));
     const where = filters.length ? ' WHERE ' + filters.join(' AND ') : '';
     const rows = this.db
       .prepare(

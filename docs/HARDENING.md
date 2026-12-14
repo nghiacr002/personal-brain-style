@@ -71,7 +71,7 @@ Settings always come from the approved project folder. When an agent works in a 
 
 ## Evidence in reviews
 
-In a hardened project, `brain_review` accepts a command's exit code only when the done gate ran that command in the same checkout in the last two hours. An exit code the agent only reports stays **Not verified**; running `personal-brain harden check` first turns it into an observed pass. Each review also says whether every pass was observed by Personal Brain (`observed`) and how many rest on the agent's word.
+In a hardened project, `brain_review` accepts a command's exit code only when the done gate ran that command in the same checkout in the last two hours, and nothing in that checkout has changed since (in git: the commit plus every changed, staged or untracked file). Each checkout keeps its own result, so agents in parallel worktrees do not overwrite each other's evidence. An exit code the agent only reports stays **Not verified**; running `personal-brain harden check` first turns it into an observed pass. Each review also says whether every pass was observed by Personal Brain (`observed`) and how many rest on the agent's word.
 
 ## Code patterns
 
@@ -137,7 +137,7 @@ Globs use `{setting}` or `{setting.key}` from the pack's `settings`. Agents cann
 | Command | Who | What |
 |---|---|---|
 | `harden status` | anyone | Current state, protected paths, lock |
-| `harden check` | anyone, agents included | Runs the done gate now |
+| `harden check` | anyone, agents included | Runs the done gate now. Exits 0 when it passes, 1 when blocked and 3 when hardening is off (nothing was checked), so a CI step never reads "off" as a pass |
 | `harden init`, `approve`, `lock`, `verify` | you only | Need an interactive terminal and the typed project name; agents' shell calls to them are also denied |
 | `pattern list`, `pattern show <name>` | anyone | The code pattern catalog |
 | `pattern save <pack.json>` | you only | Creates a pack or a new version of one |

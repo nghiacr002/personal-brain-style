@@ -5,7 +5,8 @@ import {mkdtempSync, rmSync, utimesSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {BrainDB} from '../src/core/database.ts';
-import {doneGate, finalCheck, lastGate} from '../src/hardening/gate.ts';
+import {doneGate, finalCheck, gateObserved, lastGate} from '../src/hardening/gate.ts';
+import {hardenCommand} from '../src/hardening/cli.ts';
 import {hardeningDenial} from '../src/hardening/hook.ts';
 import {resolvePatterns} from '../src/hardening/patterns.ts';
 import {runRules} from '../src/hardening/rules.ts';
@@ -172,5 +173,43 @@ test('operation scaffolding picks the same sibling whatever the file times, and 
     assert.equal(plan().sibling!.name, first.name);
     assert.equal(first.name, 'cancel-order', 'ties go by name');
     assert.match(first.why, /most files/);
+  });
+});
+
+test('harden check exits 3 when hardening is off, so a pipeline cannot read it as a pass', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pb-off-check-'));
+  const db = new BrainDB(join(dir, 'brain.sqlite'));
+  try {
+    linkFolder(db, dir);
+    assert.equal(await hardenCommand(db, 'check', dir, false), 3);
+  } finally {
+    db.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('gate evidence holds only for the same checkout and unchanged content', async () => {
+  await hardened({}, async (s) => {
+    lock(s);
+    git(s.repo, 'init', '-q');
+    git(s.repo, 'add', '-A');
+    git(s.repo, 'commit', '-qm', 'base');
+    const wt = join(s.dir, 'wt');
+    git(s.repo, 'worktree', 'add', '-q', wt, '-b', 'task');
+    const seen = (dir: string) => gateObserved(s.db, s.projectId, dir, 'node -e "process.exit(0)"');
+
+    assert.equal(doneGate(s.db, s.projectId, s.repo, wt).status, 'pass');
+    assert.equal(doneGate(s.db, s.projectId, s.repo).status, 'pass');
+    assert.ok(seen(wt), 'a later run in the main checkout keeps the worktree evidence');
+    assert.ok(seen(s.repo));
+
+    writeFileSync(join(wt, 'new.txt'), 'x');
+    assert.equal(seen(wt), null, 'an untracked file voids the worktree evidence');
+    assert.ok(seen(s.repo), 'and leaves the main checkout alone');
+    rmSync(join(wt, 'new.txt'));
+    assert.ok(seen(wt), 'the same content again matches');
+
+    writeFileSync(join(s.repo, 'tests/acceptance/order.test.js'), 'changed');
+    assert.equal(seen(s.repo), null, 'an edit to a tracked file voids it');
   });
 });

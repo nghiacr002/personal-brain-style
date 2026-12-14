@@ -1,4 +1,5 @@
-import {spawnSync} from 'node:child_process';
+import {execFileSync, spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {readFileSync, realpathSync, statSync} from 'node:fs';
 import {join} from 'node:path';
 import type {BrainDB} from '../core/database.ts';
@@ -201,12 +202,70 @@ export type LastGate = {
   checkout: string;
   /** Check commands this run saw exit 0. */
   passed: string[];
+  /** treeRevision of the checkout when the run finished; null outside git. */
+  revision?: string | null;
 };
 const lastKey = (projectId: string) => 'hardening-last:' + projectId;
+// One verdict per checkout, so parallel worktrees keep their own evidence.
+// ponytail: one meta row per checkout ever gated, never pruned; prune by age if worktrees churn.
+const checkoutKey = (projectId: string, checkout: string) =>
+  `${lastKey(projectId)}:${realPath(checkout)}`;
+const realPath = (dir: string) => {
+  try {
+    return realpathSync(dir);
+  } catch {
+    return dir;
+  }
+};
 
-/** The latest done gate verdict for the project, kept until a later run replaces it. */
-export function lastGate(db: BrainDB, projectId: string): LastGate | null {
-  const row = db.db.prepare('SELECT value FROM meta WHERE key=?').get(lastKey(projectId)) as
+/**
+ * Fingerprint of the checkout's content as git sees it: HEAD plus every changed, staged or
+ * untracked (not ignored) file. Any edit changes it; null outside git. Writes nothing to git.
+ */
+export function treeRevision(dir: string): string | null {
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', dir, ...args], {
+      encoding: 'utf8',
+      timeout: 30_000,
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+  try {
+    const top = git('rev-parse', '--show-toplevel').trim();
+    let head = '';
+    try {
+      head = git('rev-parse', 'HEAD').trim();
+    } catch {
+      /* No commit yet: every file counts as changed. */
+    }
+    const changed = head ? git('diff', '--name-only', '-z', 'HEAD') : git('ls-files', '-z');
+    const paths = [
+      ...new Set([
+        ...changed.split('\0'),
+        ...git('ls-files', '-z', '--others', '--exclude-standard').split('\0'),
+      ]),
+    ]
+      .filter(Boolean)
+      .sort();
+    const hash = createHash('sha256').update(head + '\0');
+    for (const path of paths) {
+      let content: string | Buffer = 'deleted';
+      try {
+        const file = join(top, path);
+        content = statSync(file).isFile() ? readFileSync(file) : 'not a file';
+      } catch {
+        /* Deleted in the working tree. */
+      }
+      hash.update(path + '\0').update(createHash('sha256').update(content).digest('hex'));
+    }
+    return hash.digest('hex');
+  } catch {
+    return null;
+  }
+}
+
+function readGate(db: BrainDB, key: string): LastGate | null {
+  const row = db.db.prepare('SELECT value FROM meta WHERE key=?').get(key) as
     {value: string} | undefined;
   try {
     return row ? (JSON.parse(row.value) as LastGate) : null;
@@ -215,6 +274,9 @@ export function lastGate(db: BrainDB, projectId: string): LastGate | null {
   }
 }
 
+/** The latest done gate verdict for the project, kept until a later run replaces it. */
+export const lastGate = (db: BrainDB, projectId: string) => readGate(db, lastKey(projectId));
+
 /**
  * The done gate (stop hook and "harden check"). Fails closed on any error. Settings come from
  * the approved project folder; checks run in cwd's checkout when it is a git worktree of it.
@@ -222,18 +284,24 @@ export function lastGate(db: BrainDB, projectId: string): LastGate | null {
 export function doneGate(db: BrainDB, projectId: string, root?: string, cwd?: string): GateResult {
   const result = runGate(db, projectId, root, cwd);
   if (result.status !== 'off') {
+    // After the checks, so a check that rewrites files (a build) does not void its own evidence.
+    const checkout = result.checkout || '';
     const last: LastGate = {
       status: result.status,
       reason: result.reason,
       at: new Date().toISOString(),
-      checkout: result.checkout || '',
+      checkout,
       passed: result.steps
         .filter((x) => x.id.startsWith('check-') && x.status === 'pass')
         .map((x) => x.label.replace(/^Check: /, '')),
+      revision: checkout ? treeRevision(checkout) : null,
     };
-    db.db
-      .prepare('INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)')
-      .run(lastKey(projectId), JSON.stringify(last));
+    const save = db.db.prepare('INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)');
+    // The project row is the latest verdict anywhere (shown in the app and the stop hook).
+    save.run(lastKey(projectId), JSON.stringify(last));
+    if (checkout) {
+      save.run(checkoutKey(projectId, checkout), JSON.stringify(last));
+    }
   }
   return result;
 }
@@ -385,8 +453,9 @@ export function finalCheck(db: BrainDB, projectId: string, root?: string, cwd?: 
 const norm = (command: string) => command.trim().replace(/\s+/g, ' ');
 
 /**
- * When the done gate itself ran command with exit 0 in checkout within maxAgeMs, the time it
- * did; else null. Lets a review tell observed results from ones an agent only reported.
+ * When the done gate itself ran command with exit 0 in checkout within maxAgeMs, and the
+ * checkout's content has not changed since, the time it did; else null. Lets a review tell
+ * observed results from ones an agent only reported.
  */
 export function gateObserved(
   db: BrainDB,
@@ -395,18 +464,12 @@ export function gateObserved(
   command: string,
   maxAgeMs = 2 * 60 * 60 * 1000,
 ): string | null {
-  const last = lastGate(db, projectId);
-  const same = (a: string, b: string) => {
-    try {
-      return realpathSync(a) === realpathSync(b);
-    } catch {
-      return false;
-    }
-  };
+  const last = readGate(db, checkoutKey(projectId, checkout));
   return last &&
     last.passed?.some((c) => norm(c) === norm(command)) &&
     Date.now() - Date.parse(last.at) <= maxAgeMs &&
-    same(last.checkout, checkout)
+    // Evidence saved before revisions were recorded has none and never matches inside git.
+    (last.revision ?? null) === treeRevision(checkout)
     ? last.at
     : null;
 }

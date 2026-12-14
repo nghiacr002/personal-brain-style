@@ -19,7 +19,7 @@ import {PATTERN_DOMAIN, type PatternSpec} from '../core/models.ts';
 
 const USER_ONLY = ['init', 'approve', 'lock', 'verify'];
 export const HARDEN_USAGE =
-  'Usage: personal-brain harden status|check|init|approve|lock|verify   (run in the project folder; init, approve, lock and verify are for the user, in an interactive terminal)';
+  'Usage: personal-brain harden status|check|init|approve|lock|verify   (run in the project folder; init, approve, lock and verify are for the user, in an interactive terminal; check exits 0 pass, 1 blocked, 3 hardening off)';
 
 /** Check commands suggested from package.json scripts, in the done gate's order. */
 function suggestedChecks(root: string) {
@@ -101,9 +101,13 @@ export async function hardenCommand(
         `${s.status === 'pass' ? 'PASS' : 'FAIL'}  ${s.label}${s.status === 'fail' ? '\n' + s.note : ''}`,
       );
     }
-    const summary = {off: 'Hardening is off for this project.', pass: 'Done gate passed.'};
+    // Off checks nothing, so a pipeline must not read it as a pass: 0 pass, 1 blocked, 3 off.
+    const summary = {
+      off: 'Hardening is off for this project: nothing was checked (exit 3).',
+      pass: 'Done gate passed.',
+    };
     say(result.status === 'blocked' ? result.reason! : summary[result.status]);
-    return result.status === 'blocked' ? 1 : 0;
+    return {pass: 0, blocked: 1, off: 3}[result.status];
   }
   if (action === 'init') {
     if (readSections(root)?.hardening) {

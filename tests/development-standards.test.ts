@@ -142,8 +142,10 @@ test('STD-02/03/04/05/06/08/09 conditional framework checks do not leak into SDK
         context: {...context, languages: [key], frameworks: [...frameworks], targets: [target]},
       });
       assert.equal(result.unresolved.length, 0);
-      // Service targets also load the logging and performance styles the standard links.
-      assert.equal(result.records.length, target === 'api' ? 4 : 2);
+      // Service targets also load the logging and performance styles the standard links; apps
+      // (web, mobile) load logging only; SDKs and CLIs stay lean.
+      const expected = {api: 4, web: 3, mobile: 3} as Record<string, number>;
+      assert.equal(result.records.length, expected[target] ?? 2);
       const applicable = result.requirementChecklist.filter(
         (item) => item.applicability === 'applicable',
       );

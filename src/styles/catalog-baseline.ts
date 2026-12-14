@@ -138,6 +138,10 @@ export const catalogBaseline: Record<string, string[]> = {
     '8ca81165d5ccdd1fa2e8eaa0af378ebb3a10a8872944049c7728d1e2b0040575',
     '5635e9bf8e82b5b7e40c0b96e6dd10f79d480d04bf57bd4e2a5746ae5c78dad0',
   ],
+  'doc-format': [
+    '4159d0ab77e6bd9f2c8f9fe7da5e46957fe41a8dbe0239e0e05fc794ef61695b',
+    'fda64c24ccda2021b3d8ce74d52784ead022942f8d23b2cec4fbf141e97c5d39',
+  ],
   'doc-hld': [
     '9e991cd0395904fbcd1eaa2cc4bccc1c7cbe35ad30efae2084f42f812e65397f',
     '6101c2cb8fae0c31a8ee82cbd6352cde30a5b8d4922ec17def0f58bcd9ac6886',
@@ -150,6 +154,11 @@ export const catalogBaseline: Record<string, string[]> = {
     'b7c905969780704cfb80e690614451d631316c2fcaef1f73bf7acbee623d4171',
     'ee6ce2c3cf161a92b64ccef22f9fa4d65e35ec67d2c8982e17229b2b59283e17',
     'd7982e1ccedd4b7949ace93720212561d45360cfe3ed465fe909f3054fd02488',
+  ],
+  'doc-html-shell': [
+    'f66c8575393f423cc152c8b2f3e31b53c3f48cab44f86fd12d66e5d711f8792c',
+    '14a7fe1afbc22b50b080d9854f20c45b7f6ece879927bcd600f9f415e0edd495',
+    'e686fac1b2c529a6c8c73aa8578e264fefbd5dd9584fdec3dd95ebfad6c724ed',
   ],
   'doc-integration': [
     '227d73d867cbdbd0457003b0ceeaecfd04d961610055d17078c6331d7c104ae1',
@@ -406,6 +415,8 @@ export const catalogBaseline: Record<string, string[]> = {
     '41ca8dcb4999712d98a1c88762d90d66471c2795eec37d47c6731f3e62d6fe28',
     '08b49327f920f789b17db3164c5653093a5b7b442de4b11af174cfb3b8b4f155',
     '8f4d225934014df60a4d0a51313adf1caa511242f4103f4de465bf5db1d2f108',
+    'e628f3bebd9496483ae1b8e6cf4c309767844b93cb8088459c470173d6710a5e',
+    'd527ac8d89771de1236b3d67b0b847f0748e11555f8ea6b5a511f766802daa24',
   ],
 };
 
@@ -531,8 +542,10 @@ export const catalogSurfaceBaseline: Record<string, string[]> = {
   'doc-brd': ['f1886de15b31f7d837a8837642a25677fd329483feeb1c2229933947bb077c55'],
   'doc-database': ['19ba656df34cf6cdf5c10b3ea2d270988b4216082eb81070ca3241feec02b119'],
   'doc-delivery-plan': ['c07c4c2e1c87a758c9e9dac0e5954d4b4150fff271884c9b439b7a440bc72e8c'],
+  'doc-format': ['572ee239c35b7e159b1350044fbc63773fc6185afbd4b2fc6b7b57d4fe6f3f18'],
   'doc-hld': ['cf2bcf7285c6ca0ad8cd4c9c38c59e0fbd46ec2c3aa3b09bd873c034ec636402'],
   'doc-html': ['8d3a07f4235d1ca9ebdc0ee596169dc77cbae62a1064133f2a568f54828812f4'],
+  'doc-html-shell': ['96deeb19e21c942753c1adcd96918e5e0d496c375337acc9b70bfcc2a0a4efaf'],
   'doc-integration': ['c04336f3db05b1259914adc8410b64223e8104c569ac7c6eee30b0eb6579097a'],
   'doc-lld': ['0c76b80051c1221c83369e4e55fde1fe920ade98ac8f9a852dfcf328c43deed5'],
   'doc-markdown': [
@@ -582,4 +595,179 @@ export const catalogSurfaceBaseline: Record<string, string[]> = {
   thinking: ['5a3d5689a40d96616843d27d13a679e1d2230da9efa79e40ca7b82c97deeb39b'],
   'ui-ux': ['ae471a7474cfa2856ec775dc9cac567ac8895197b456d6dc0ca888790d5e29f0'],
   writing: ['1608d51e70254434eba23b0f11e808a356f8d35f17f573dc124552d50dec6ef2'],
+};
+
+// Supporting links of every released version since this baseline began (by style key).
+export const catalogSupportBaseline: Record<string, string[]> = {
+  'agent-roles-claude-lead-codex-worker': [
+    '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+    'cf4c3771e778c1af02efbee9f533305fae59fa9ff005ce992ab255ce05e99b20',
+  ],
+  'agent-roles-codex-lead-claude-worker': [
+    'cf4c3771e778c1af02efbee9f533305fae59fa9ff005ce992ab255ce05e99b20',
+  ],
+  'ai-delivery': [
+    '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+    '6685ea68010b7fabdc9a26f1bc06ef0ec701dd72a7b10e8c12c1f5bf6183d679',
+  ],
+  'business-analysis': [
+    '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+    '44f3ed70a44ab35d1ab861fe5e72e875ee8cd0749b21083c46679538d06078da',
+    'b0c57498e6b7668e5179bf8d8c3dd70737dfd1dcef3e3bf3d297e97840da3a6b',
+  ],
+  'cloud-architecture': [
+    '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+    '9caefce9da9a7fa8f5b55192e441549e665acd5eb161ac421670fe20b32a7573',
+  ],
+  'cloud-azure': [
+    '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+    '9caefce9da9a7fa8f5b55192e441549e665acd5eb161ac421670fe20b32a7573',
+  ],
+  'coding-csharp': ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  'coding-dart': ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  'coding-java': ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  'coding-kotlin': ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  'coding-patterns': [
+    '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+    'e6000f207a78e7634000ebab38f42300402befb1c82ea1a23c6c8a118060c630',
+  ],
+  'coding-python': ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  'coding-style': ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  'coding-swift': ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  'coding-typescript': ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  'data-architecture': [
+    '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+    '82c02a413e59b7b622edbd7bdb879be28ac15977d724c8a1aaa6a1a0eb1635df',
+  ],
+  'design-system': ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  development: [
+    '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+    '790bd1ef8b50889c28302262228a1b860304145739e8c27d72f84e92a655b0f9',
+    '2be55744fd4551c630dcda458a7baafb5cbbb4567622924f7b8e3bb32f91bce7',
+  ],
+  'doc-adr': ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  'doc-api': ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  'doc-brd': ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  'doc-database': ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  'doc-delivery-plan': ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  'doc-format': [
+    '4153065d1389d020da195cb8fd14ddd8e53353de013514fcccfaa8cac16a7fd0',
+    '59acf43d333320a41228498cc6325a8e04e9746ed8b791e7f853996c9fe5f594',
+    '76b40197b693a6e115523226c5c59a14fa5541174f37e0b1b989d2989687289c',
+  ],
+  'doc-hld': [
+    '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+    '97142bcff8322bb483a20419dcd6194713daa0e2a3ab4b6d537c32c5802f401d',
+  ],
+  'doc-html': ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  'doc-html-shell': ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  'doc-integration': [
+    '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+    '7a611a4b0be53bf98d40749978d2e79318e9e96f8d706c5232f343898bacd1fd',
+  ],
+  'doc-lld': [
+    '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+    '38933374e0b98511ed5582c72d77d36407f49b093b7f33e9cdbc4f1f57b2bd18',
+  ],
+  'doc-markdown': ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  'doc-prd': ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  'doc-roadmap': ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  'doc-runbook': [
+    '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+    'eba16f075e61d9c465292a6dd75a62f767a6c222bbcb54b09acc520fda2953e6',
+  ],
+  'doc-test': ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  'doc-word': ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  drawing: ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  drawio: ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  'eng-backend': ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  'eng-backend-dotnet': ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  'eng-backend-typescript': ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  'eng-frontend': ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  'eng-frontend-mobile': ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  'eng-frontend-typescript': ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  git: ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  'integration-architecture': [
+    '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+    '455fe55a73dd4f8c65d3c6c405bc7fc370f6adca234b575ebb586a936590d529',
+  ],
+  'logging-tracing': ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  mermaid: ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  'network-architecture': [
+    '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+    'f07d7b5332b958037e51ae92ca74b92e8c4aa110e7b1946e48c94674a373604d',
+  ],
+  'performance-scaling': ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  'product-ownership': [
+    '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+    'c160163e8058994dc01abee28e3097850a8cd7a97fc455b17b759540720a33ad',
+    'f79f3a380a0a5e81c5c28bfdfd8f19478511165acb9c6272f5993a3914b204c9',
+  ],
+  'quality-assurance': [
+    '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+    'c79c0a1b07d612190afb56c0096cb80bec5324f1154fc5520744bef95a9579b3',
+  ],
+  'quality-control': ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  research: ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  'review-checklist': ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  'review-standard': [
+    '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+    'f2db656902239b7ba21628b25cdaec89e9824f03f5f8f7dbbd1df28f80aac147',
+    'd16d98b8fe0ca3889c01786232b4f17937028105f08e8b4bb22d56571a2a2110',
+  ],
+  'security-architecture': [
+    '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+    '0b5afc4b617c6d0c27467b7374aa282091e980e5226caaca993762e16504c550',
+  ],
+  'software-architecture': [
+    '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+    'a8516a4e6f373de392c16569056a5b571c5c2a06ed71a5e2a15ab0eb0874643a',
+  ],
+  'software-design': [
+    '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+    '17cfc8ca5b3f249edf15f7983ba779b59eb55e09ce776f22e4d6e1e197f6ddb8',
+    '91c7f33ffceea32ef35bec4313add26d52ef666fe9edd93e944b77ef75a9e041',
+  ],
+  'solution-architecture': [
+    '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+    '8e2ce51f08879519d09cbca58fab3def01e7f468f3aec90c81bddabeb6a66c4f',
+  ],
+  'sre-devops': [
+    '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+    '897b53a56a6fa5e67ba88be41e6a1e5df739b9a47a6b41f268e4a89390176104',
+    '1bf62dd39160380b88e008869b0170ec34eafdd9d52bf2ac9e971828889076ce',
+  ],
+  'structure-backend-dotnet': [
+    '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+    '755173bdd65d529e9a82f8f8e26aa5c149bf1d664030cb3aec246bc0235048d9',
+  ],
+  'structure-backend-typescript': [
+    '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+    '755173bdd65d529e9a82f8f8e26aa5c149bf1d664030cb3aec246bc0235048d9',
+  ],
+  'structure-frontend-mobile': [
+    '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+    '755173bdd65d529e9a82f8f8e26aa5c149bf1d664030cb3aec246bc0235048d9',
+  ],
+  'structure-frontend-typescript': [
+    '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+    '755173bdd65d529e9a82f8f8e26aa5c149bf1d664030cb3aec246bc0235048d9',
+  ],
+  'technical-leadership': [
+    '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+    '374d7b751492ab12f98f33a1b208260466952cf47c9fcc747c68029b243bf973',
+  ],
+  'technology-research': [
+    '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+    '9caefce9da9a7fa8f5b55192e441549e665acd5eb161ac421670fe20b32a7573',
+  ],
+  thinking: [
+    '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+    '9caefce9da9a7fa8f5b55192e441549e665acd5eb161ac421670fe20b32a7573',
+  ],
+  'ui-ux': ['4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
+  writing: [
+    '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+    '3ad16f60698153608019e9d69af60980ce07de2037689c98454929d8b1f13d18',
+  ],
 };

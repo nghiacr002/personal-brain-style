@@ -591,3 +591,50 @@ test('a copy still holding the summary and tags it was installed with stays upgr
     f.close();
   }
 });
+
+test('a release that changes only supporting links reaches unedited copies, not personal ones', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pb-links-upgrade-'));
+  const db = new BrainDB(join(dir, 'brain.sqlite'));
+  try {
+    seedGlobalStyles(db);
+    assert.deepEqual(catalogUpgradePreview(db), []);
+    const dev = db.list({limit: 300}).find((r) => r.keyId === 'development')!;
+    const id = (key: string) => db.list({limit: 300}).find((r) => r.keyId === key)!.id;
+    // An earlier catalog version linked logging and performance for api and worker targets only.
+    const older = ['logging-tracing', 'performance-scaling'].map((key) => ({
+      recordId: id(key),
+      when: {targets: ['api', 'worker']},
+    }));
+    const old = db.update(dev.id, {supportingLinks: older}, dev.version);
+    const row = catalogUpgradePreview(db).find((r) => r.id === dev.id);
+    assert.equal(row?.eligible, true, 'links-only release change is offered as an update');
+    applyCatalogUpgrade(db, dev.id, old.version);
+    assert.deepEqual(
+      db.get(dev.id)!.supportingLinks!.find((l) => l.recordId === id('logging-tracing'))!.when
+        .targets,
+      [
+        'api',
+        'worker',
+        'service',
+        'backend',
+        'server',
+        'daemon',
+        'function',
+        'desktop',
+        'mobile',
+        'web',
+      ],
+    );
+    // A link set no release had is a personal edit.
+    const now = db.get(dev.id)!;
+    db.update(
+      dev.id,
+      {supportingLinks: [{recordId: id('git'), when: {activities: ['review']}}]},
+      now.version,
+    );
+    assert.equal(catalogUpgradePreview(db).find((r) => r.id === dev.id)?.eligible, false);
+  } finally {
+    db.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});

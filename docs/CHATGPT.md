@@ -23,7 +23,7 @@ The guide always shows the installed command:
 personal-brain chatgpt-connect <projectId>
 ```
 
-If `personal-brain` is not installed, the guide says so and offers, under **Other ways to run it**: installing it once (`npm install -g personal-brain-style@beta`), running without installing (`npx --yes personal-brain-style@<version> chatgpt-connect <projectId>`, pinned to the running version), or, from a source checkout, the absolute command for that checkout.
+If `personal-brain` is not installed, the guide says so and offers, under **Other ways to run it**: installing it once (`npm install -g personal-brain-style`), running without installing (`npx --yes personal-brain-style@<version> chatgpt-connect <projectId>`, pinned to the running version), or, from a source checkout, the absolute command for that checkout.
 
 Existing CONTROL_PLANE_TUNNEL_ID and CONTROL_PLANE_API_KEY environment variables are reused. Otherwise the helper prompts for them each launch. It does not install a background service or persist credentials.
 

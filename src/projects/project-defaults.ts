@@ -83,7 +83,7 @@ export function installProjectDefaults(db: BrainDB) {
       title: 'Document writing — clear, structured and evidence-based',
       summary: 'Readable project documents with traceable claims and testable requirements.',
       content:
-        'Identify the audience, purpose and scope. Lead with the conclusion; use plain technical English, consistent terms and a logical heading hierarchy. Separate facts, assumptions and decisions. Make requirements observable and trace claims to sources. Use Markdown for repository documents unless another format is requested. Review clarity, accuracy and completeness; inspect rendered office documents when possible and report unperformed checks.',
+        'Identify the audience, purpose and scope. Lead with the conclusion; use plain technical English, consistent terms and a logical heading hierarchy. Separate facts, assumptions and decisions. Make requirements observable and trace claims to sources. Write a new document as self-contained HTML unless the user asks for Markdown or the file already exists as .md. Review clarity, accuracy and completeness; inspect rendered office documents when possible and report unperformed checks.',
       principles: ["Write for the reader's task.", 'Separate evidence from assumptions.'],
       externalSkills: ['documents:documents (for office documents)'],
       reviewCriteria: [

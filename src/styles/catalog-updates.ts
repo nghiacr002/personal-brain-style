@@ -123,14 +123,23 @@ export const catalogUpdates: Entry[] = [
       {
         recordId: 'logging-tracing',
         when: {
-          targets: ['api', 'worker'],
+          targets: [
+            'api',
+            'worker',
+            'service',
+            'backend',
+            'server',
+            'daemon',
+            'function',
+            'desktop',
+            'mobile',
+            'web',
+          ],
         },
       },
       {
         recordId: 'performance-scaling',
-        when: {
-          targets: ['api', 'worker'],
-        },
+        when: {targets: ['api', 'worker', 'service', 'backend', 'server', 'daemon', 'function']},
       },
     ],
     skillBindings: [],
@@ -144,7 +153,7 @@ export const catalogUpdates: Entry[] = [
     summary:
       'Lead with the conclusion, distinguish evidence from assumptions, default documents to self-contained HTML and include a meaningful diagram.',
     content:
-      "SCOPE AND PRECEDENCE\nApply this guidance only to documents actually requested or in scope. Do not create formal documents, infrastructure, integrations or tool installations solely because this style is available. Explicit task instructions, supplied templates and existing project decisions take precedence over personal defaults. Report unresolved conflicts rather than silently choosing between them.\n\nPERSONAL PREFERENCES\nWrite documents that lead with the conclusion, separate facts from assumptions, cite evidence and respect the current decision record.\n\nDEFAULT FORMAT\nWhen making any document, including a report, guide, plan write-up, analysis, investigation or diagram page, produce a self-contained HTML file by default and follow the HTML style. Use another format, including Word, Excel, Markdown or PDF, only when the user explicitly names it or supplies a template in that format. This is an output preference, not permission to convert unrelated existing artifacts. Document templates that show a skeleton with Markdown headings show structure only: in HTML, # is h1 and ## is h2.\n\nEXPLANATORY DIAGRAM\nEvery document includes at least one diagram explaining its flow or design, unless its document template marks the diagram optional (an ADR, an API specification or a test report may omit it). In HTML, show it as inline SVG. When a diagram style (drawing, drawio or mermaid) applies, also keep the editable source next to the document. Choose a sequence or flowchart for a process, an architecture or deployment view for a design, or a swimlane for responsibilities. Show the actual components, steps and actors rather than decorative abstractions, and reference the diagram from the text. In an explicitly requested alternative format, preserve the explanatory diagram requirement using that format's supported representation and retain editable source where applicable.\n\nPREFERRED OUTCOMES\n- Lead with the conclusion the reader needs.\n- Write plain, consistent technical English.\n- Separate facts, assumptions, proposals and open questions.\n- Describe current decisions and keep superseded ones visible.\n- Date every verification claim; history is not current evidence.\n- Make the flow or design understandable through a diagram grounded in the supplied evidence.\n\nDELIVERABLE EXPECTATIONS\nProvide the document in the selected format with a title, purpose and scope, conclusion first, required sections, cited evidence, decisions with rationale and consequences, open questions and next actions. Use self-contained HTML by default. When Office output is explicitly selected, use available document tooling and inspect the rendered result.\n\nACCEPTANCE\nCheck that the audience, purpose and conclusion appear in the first paragraph; every requested section exists; factual claims have evidence; assumptions and open questions are labelled; links resolve; code samples were run or marked untested; tables render; verification claims have a date and method; and superseded decisions remain visibly marked. Confirm the selected format follows the default or an explicit format/template choice. Confirm each document includes a meaningful diagram referenced by the text, unless its template marks the diagram optional. Inspect rendered Office documents for layout and pagination; if rendering was unavailable, report it as Not verified. Apply the existing HTML validation, accessibility and rendering criteria to HTML output.\n\nSKILL GUIDANCE\nUse relevant installed skills for technical steps. Retain the declared optional full-output-enforcement reference for long deliverables or those with many required sections or files. A declared reference does not establish installation. Skill defaults do not override explicit task choices or applicable preferences. Use an equivalent available procedure when appropriate and report missing skills and unperformed validation; never invent verification.",
+      "SCOPE AND PRECEDENCE\nApply this guidance only to documents actually requested or in scope. Do not create formal documents, infrastructure, integrations or tool installations solely because this style is available. Explicit task instructions, supplied templates and existing project decisions take precedence over personal defaults. Report unresolved conflicts rather than silently choosing between them.\n\nPERSONAL PREFERENCES\nWrite documents that lead with the conclusion, separate facts from assumptions, cite evidence and respect the current decision record.\n\nDEFAULT FORMAT\nWhen making any document, including a report, guide, plan write-up, analysis, investigation or diagram page, produce a self-contained HTML file by default and follow the HTML style. Use another format, including Word, Excel, Markdown or PDF, only when the user explicitly names it or supplies a template in that format. This is an output preference, not permission to convert unrelated existing artifacts. Document templates that show a skeleton with Markdown headings show structure only: in HTML, # is h1 and ## is h2.\n\nPAGE LAYOUT\nEvery new HTML document starts from the HTML document template (template \"HTML document template\"): left menu of numbered sections, header with document ID, version, status, release date, owner and approvers, numbered references, and a Document control section with the version history. The document type template (HLD, LLD, BRD, PRD, ADR, API, integration, database, test plan, runbook, roadmap, delivery plan) supplies the sections and their order; the template supplies the page around them. The template's header metadata and version history satisfy a type template's document control, metadata or change log section; do not repeat them in another form. An existing HTML document keeps its layout unless the user asks to move it to the template.\n\nEXPLANATORY DIAGRAM\nEvery document includes at least one diagram explaining its flow or design, unless its document template marks the diagram optional (an ADR, an API specification or a test report may omit it). In HTML, show it as inline SVG. When a diagram style (drawing, drawio or mermaid) applies, also keep the editable source next to the document. Choose a sequence or flowchart for a process, an architecture or deployment view for a design, or a swimlane for responsibilities. Show the actual components, steps and actors rather than decorative abstractions, and reference the diagram from the text. In an explicitly requested alternative format, preserve the explanatory diagram requirement using that format's supported representation and retain editable source where applicable.\n\nPREFERRED OUTCOMES\n- Lead with the conclusion the reader needs.\n- Write plain, consistent technical English.\n- Separate facts, assumptions, proposals and open questions.\n- Describe current decisions and keep superseded ones visible.\n- Date every verification claim; history is not current evidence.\n- Make the flow or design understandable through a diagram grounded in the supplied evidence.\n\nDELIVERABLE EXPECTATIONS\nProvide the document in the selected format with a title, purpose and scope, conclusion first, required sections, cited evidence, decisions with rationale and consequences, open questions and next actions. Use self-contained HTML by default. When Office output is explicitly selected, use available document tooling and inspect the rendered result.\n\nACCEPTANCE\nCheck that the audience, purpose and conclusion appear in the first paragraph; every requested section exists; factual claims have evidence; assumptions and open questions are labelled; links resolve; code samples were run or marked untested; tables render; verification claims have a date and method; and superseded decisions remain visibly marked. Confirm the selected format follows the default or an explicit format/template choice. Confirm each document includes a meaningful diagram referenced by the text, unless its template marks the diagram optional. Inspect rendered Office documents for layout and pagination; if rendering was unavailable, report it as Not verified. Apply the existing HTML validation, accessibility and rendering criteria to HTML output.\n\nSKILL GUIDANCE\nUse relevant installed skills for technical steps. Retain the declared optional full-output-enforcement reference for long deliverables or those with many required sections or files. A declared reference does not establish installation. Skill defaults do not override explicit task choices or applicable preferences. Use an equivalent available procedure when appropriate and report missing skills and unperformed validation; never invent verification.",
     tags: [
       'personal-document-writing',
       'writing',
@@ -178,6 +187,14 @@ export const catalogUpdates: Entry[] = [
         type: 'manual',
         verify: 'file',
       },
+      {
+        id: 'req-html-page-layout',
+        label:
+          'A new HTML document follows the HTML document template: left menu, header with version, status and release date, numbered references and version history',
+        type: 'manual',
+        verify: 'file',
+        when: {formats: ['html']},
+      },
     ],
     examples: [
       'A decision note opens with the recommended approach, then gives the rationale, rejected alternative, acceptance criteria and dated verification status.',
@@ -209,7 +226,7 @@ export const catalogUpdates: Entry[] = [
     ],
     priority: 95,
     status: 'active',
-    requiredIds: ['quality-control', 'doc-html'],
+    requiredIds: ['quality-control', 'doc-html', 'doc-format'],
     checks: [
       {
         type: 'not_contains',
@@ -225,7 +242,10 @@ export const catalogUpdates: Entry[] = [
     backend: null,
     compatibility: false,
     preferences: [],
-    supportingLinks: [],
+    supportingLinks: [
+      {recordId: 'doc-html-shell', when: {activities: ['document'], formats: ['html']}},
+      {recordId: 'drawing', when: {activities: ['document']}},
+    ],
     skillBindings: [
       {
         name: 'full-output-enforcement',
@@ -313,11 +333,14 @@ export const catalogUpdates: Entry[] = [
     compatibility: false,
     preferences: [],
     supportingLinks: [
+      {recordId: 'doc-lld', when: {activities: ['design', 'document']}},
       {
-        recordId: 'doc-lld',
-        when: {
-          activities: ['design', 'document'],
-        },
+        recordId: 'coding-patterns',
+        when: {activities: ['design', 'implement', 'refactor', 'review']},
+      },
+      {
+        recordId: 'performance-scaling',
+        when: {targets: ['api', 'worker', 'service', 'backend', 'server', 'daemon', 'function']},
       },
     ],
     skillBindings: [
@@ -1844,13 +1867,7 @@ export const catalogUpdates: Entry[] = [
     compatibility: false,
     preferences: [],
     supportingLinks: [
-      {
-        recordId: 'ui-ux',
-        when: {
-          activities: ['review'],
-          targets: ['web', 'mobile'],
-        },
-      },
+      {recordId: 'ui-ux', when: {activities: ['review'], targets: ['web', 'mobile', 'desktop']}},
     ],
     skillBindings: [
       {
@@ -3483,7 +3500,10 @@ export const catalogUpdates: Entry[] = [
           'Use an equivalent available procedure; report any unperformed validation. microsoft-foundry (when the AI feature is built, evaluated or deployed on Azure AI Foundry)',
       },
     ],
-    supportingLinks: [],
+    supportingLinks: [
+      {recordId: 'doc-delivery-plan', when: {activities: ['plan', 'release']}},
+      {recordId: 'sre-devops', when: {activities: ['release', 'operate']}},
+    ],
   },
   {
     id: 'sre-devops',
@@ -3586,12 +3606,9 @@ export const catalogUpdates: Entry[] = [
       },
     ],
     supportingLinks: [
-      {
-        recordId: 'doc-runbook',
-        when: {
-          activities: ['operate', 'document', 'release'],
-        },
-      },
+      {recordId: 'doc-runbook', when: {activities: ['operate', 'document', 'release']}},
+      {recordId: 'logging-tracing', when: {activities: ['operate', 'release', 'design']}},
+      {recordId: 'performance-scaling', when: {activities: ['operate', 'plan', 'design']}},
     ],
   },
   {
@@ -4771,12 +4788,9 @@ export const catalogUpdates: Entry[] = [
       },
     ],
     supportingLinks: [
-      {
-        recordId: 'doc-brd',
-        when: {
-          activities: ['analyze', 'document'],
-        },
-      },
+      {recordId: 'doc-brd', when: {activities: ['analyze', 'document']}},
+      {recordId: 'doc-prd', when: {activities: ['analyze', 'document']}},
+      {recordId: 'drawing', when: {activities: ['analyze', 'document']}},
     ],
   },
   {
@@ -4861,18 +4875,10 @@ export const catalogUpdates: Entry[] = [
       },
     ],
     supportingLinks: [
-      {
-        recordId: 'doc-roadmap',
-        when: {
-          activities: ['analyze', 'plan', 'document'],
-        },
-      },
-      {
-        recordId: 'doc-prd',
-        when: {
-          activities: ['analyze', 'plan', 'document'],
-        },
-      },
+      {recordId: 'doc-roadmap', when: {activities: ['analyze', 'plan', 'document']}},
+      {recordId: 'doc-prd', when: {activities: ['analyze', 'plan', 'document']}},
+      {recordId: 'writing', when: {activities: ['document']}},
+      {recordId: 'doc-delivery-plan', when: {activities: ['plan', 'release']}},
     ],
   },
   {
@@ -4971,7 +4977,12 @@ export const catalogUpdates: Entry[] = [
         },
       },
     ],
-    supportingLinks: [],
+    supportingLinks: [
+      {
+        recordId: 'performance-scaling',
+        when: {targets: ['api', 'worker', 'service', 'backend', 'server', 'daemon', 'function']},
+      },
+    ],
   },
   {
     id: 'structure-frontend-typescript',
@@ -5538,7 +5549,7 @@ export const catalogUpdates: Entry[] = [
         },
       },
     ],
-    supportingLinks: [],
+    supportingLinks: [{recordId: 'doc-delivery-plan', when: {activities: ['plan', 'release']}}],
   },
   {
     id: 'agent-roles-codex-lead-claude-worker',
@@ -5739,6 +5750,189 @@ export const catalogUpdates: Entry[] = [
       },
     ],
   },
+  {
+    id: 'doc-html-shell',
+    keyId: 'doc-html-shell',
+    kind: 'example',
+    domain: 'writing-documents',
+    title: 'HTML document template — left menu, version history, references',
+    summary:
+      'Self-contained page layout for every HTML document: left menu with section highlight, header with version, status, release and review dates and owner, version history, numbered references, light and dark themes, print and phone layouts.',
+    useWhen:
+      'Use when creating any HTML document (report, runbook, design, specification, verification note, ADR): start from this page and fill in the sections of the document type template.',
+    content:
+      'HTML DOCUMENT TEMPLATE\nThe page layout every HTML document starts from. The document type templates (ADR, HLD, LLD, runbook, test plan …) give the sections; this gives the page: left menu, header with version, status and release date, version history, numbered references, light and dark, print.\n\nHOW TO USE\n- Save the HTML below as the new .html file, then replace every {{placeholder}}.\n- Sections: keep Summary first (conclusion first) and References and Document control last; put the document type template’s sections in between as numbered h2/h3 with stable ids.\n- With a document type template (HLD, LLD, BRD …): it decides the sections and their order; its document control, metadata or change log section is this header plus the Document control section.\n- Left menu: one link per h2/h3, same order and numbering.\n- Each release: add a row at the top of Version history; update version, status and release date in the header, <title>, sidebar and footer.\n- References: cite inline as <a class="cite" href="#ref-N">[N]</a>; every entry has a version or date, and an accessed date for web sources.\n- Replace Figure 1 with a diagram of the real components, steps or actors (inline SVG, currentColor).\n- Delete the TEMPLATE comments and sections the document does not need. Do not add external fonts, scripts or images.\n\nTEMPLATE\n<!doctype html>\n<!--\n  HTML DOCUMENT TEMPLATE (Personal Brain: doc-html-shell)\n  How to use:\n  1. Replace every {{placeholder}}. Keep the section ids stable once published: other documents link to them.\n  2. Keep the left menu in step with the h2/h3 headings (one link per heading, same order).\n  3. On every release: add a row at the top of the Version history, update the version, status and\n     release date in the header, the <title> and the footer.\n  4. Cite sources inline as <a class="cite" href="#ref-1">[1]</a> and list them under References.\n  5. Delete the TEMPLATE comments and any section your document type does not need.\n  Self-contained: no external fonts, scripts or images. Works without JavaScript; the script only adds\n  the menu highlight, the phone menu toggle and the theme switch.\n-->\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<meta name="description" content="{{One-sentence purpose of this document}}">\n<meta name="document-version" content="{{1.0}}">\n<meta name="release-date" content="{{2026-12-03}}">\n<title>{{Document title}} — v{{1.0}}</title>\n<style>\n  :root {\n    color-scheme: light;\n    --bg: #ffffff;\n    --surface: #f8fafc;\n    --text: #0f172a;\n    --muted: #475569;\n    --border: #e2e8f0;\n    --accent: #1d4ed8;\n    --accent-soft: #eff6ff;\n    --note-bg: #eff6ff; --note-border: #1d4ed8;\n    --warn-bg: #fffbeb; --warn-border: #b45309;\n    --ok: #15803d; --draft: #b45309; --retired: #64748b;\n    --code-bg: #f1f5f9;\n    --font: system-ui, -apple-system, "Segoe UI", "IBM Plex Sans", Roboto, "Helvetica Neue", Arial, sans-serif;\n    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;\n    --nav-w: 288px;\n    --gutter: 16px;\n  }\n  @media (prefers-color-scheme: dark) {\n    :root:not([data-theme="light"]) {\n      color-scheme: dark;\n      --bg: #0b1120; --surface: #111827; --text: #e5e7eb; --muted: #9ca3af; --border: #1f2937;\n      --accent: #93c5fd; --accent-soft: #172554;\n      --note-bg: #0c1a33; --note-border: #60a5fa; --warn-bg: #2a1d05; --warn-border: #f59e0b;\n      --ok: #4ade80; --draft: #fbbf24; --retired: #9ca3af; --code-bg: #1f2937;\n    }\n  }\n  :root[data-theme="dark"] {\n    color-scheme: dark;\n    --bg: #0b1120; --surface: #111827; --text: #e5e7eb; --muted: #9ca3af; --border: #1f2937;\n    --accent: #93c5fd; --accent-soft: #172554;\n    --note-bg: #0c1a33; --note-border: #60a5fa; --warn-bg: #2a1d05; --warn-border: #f59e0b;\n    --ok: #4ade80; --draft: #fbbf24; --retired: #9ca3af; --code-bg: #1f2937;\n  }\n  *, *::before, *::after { box-sizing: border-box; }\n  html { scroll-behavior: smooth; scroll-padding-top: 16px; }\n  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }\n  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 var(--font); }\n  a { color: var(--accent); text-underline-offset: 2px; }\n  a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 4px; }\n  .skip { position: absolute; left: -9999px; top: 8px; z-index: 10; background: var(--bg); padding: 8px 12px; border: 2px solid var(--accent); }\n  .skip:focus { left: 8px; }\n\n  /* Layout: left menu + reading column */\n  .layout { display: grid; grid-template-columns: var(--nav-w) minmax(0, 1fr); min-height: 100vh; }\n  .sidebar { position: sticky; top: 0; height: 100vh; overflow-y: auto; border-right: 1px solid var(--border); background: var(--surface); padding: 20px 16px 24px; display: flex; flex-direction: column; gap: 16px; }\n  .brand { font-weight: 700; font-size: 15px; line-height: 1.35; margin: 0; }\n  .brand small { display: block; font-weight: 400; color: var(--muted); font-size: 13px; margin-top: 2px; }\n  .meta-mini { display: flex; flex-wrap: wrap; gap: 6px; font-size: 13px; color: var(--muted); }\n  .chip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; font-size: 12px; font-weight: 600; line-height: 20px; }\n  .chip.released { color: var(--ok); } .chip.draft { color: var(--draft); } .chip.retired { color: var(--retired); }\n  .toc ol { list-style: none; margin: 0; padding: 0; }\n  .toc ol ol { padding-left: 14px; margin: 2px 0 4px; }\n  .toc a { display: block; padding: 5px 10px; border-radius: 6px; color: var(--text); text-decoration: none; font-size: 14px; line-height: 1.4; border-left: 3px solid transparent; }\n  .toc ol ol a { font-size: 13px; color: var(--muted); }\n  .toc a:hover { background: var(--accent-soft); }\n  .toc a[aria-current="true"] { background: var(--accent-soft); border-left-color: var(--accent); color: var(--text); font-weight: 600; }\n  .toc-title { font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 0 0 6px 10px; }\n  .side-actions { margin-top: auto; display: none; gap: 8px; flex-wrap: wrap; }\n  .js .side-actions { display: flex; }\n  .btn { font: inherit; font-size: 14px; min-height: 36px; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); cursor: pointer; }\n  .btn:hover { border-color: var(--accent); }\n  .menu-toggle { display: none; }\n\n  main { min-width: 0; padding: 40px clamp(var(--gutter), 5vw, 64px) 64px; }\n  .doc { max-width: 76ch; }\n  .wide { max-width: none; }\n  header.doc-head { border-bottom: 1px solid var(--border); padding-bottom: 24px; margin-bottom: 8px; }\n  .eyebrow { font-size: 13px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin: 0 0 6px; }\n  h1 { font-size: clamp(28px, 4vw, 36px); line-height: 1.2; margin: 0 0 12px; letter-spacing: -0.01em; }\n  h2 { font-size: 24px; line-height: 1.3; margin: 48px 0 12px; padding-top: 8px; }\n  h3 { font-size: 19px; line-height: 1.35; margin: 28px 0 8px; }\n  .lead { font-size: 18px; margin: 0 0 20px; }\n  .meta { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px 24px; margin: 0; font-size: 14px; }\n  .meta div { min-width: 0; }\n  .meta dt { color: var(--muted); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }\n  .meta dd { margin: 2px 0 0; overflow-wrap: anywhere; }\n\n  .callout { border-left: 4px solid var(--note-border); background: var(--note-bg); padding: 12px 16px; border-radius: 0 8px 8px 0; margin: 16px 0; }\n  .callout.warn { border-left-color: var(--warn-border); background: var(--warn-bg); }\n  .callout > strong:first-child { display: block; margin-bottom: 2px; }\n  .table-wrap { overflow-x: auto; margin: 16px 0; border: 1px solid var(--border); border-radius: 8px; }\n  table { border-collapse: collapse; width: 100%; font-size: 14px; }\n  caption { text-align: left; font-weight: 600; padding: 10px 12px; caption-side: top; }\n  th, td { text-align: left; vertical-align: top; padding: 8px 12px; border-top: 1px solid var(--border); }\n  thead th { background: var(--surface); font-weight: 600; white-space: nowrap; }\n  code, kbd { font-family: var(--mono); font-size: .9em; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }\n  pre { background: var(--code-bg); padding: 12px 16px; border-radius: 8px; overflow-x: auto; font-size: 14px; line-height: 1.5; }\n  pre code { background: none; padding: 0; }\n  figure { margin: 20px 0; }\n  figure svg { width: 100%; height: auto; max-width: 720px; display: block; }\n  figcaption { font-size: 14px; color: var(--muted); margin-top: 6px; }\n  .cite { text-decoration: none; font-size: .85em; vertical-align: super; line-height: 0; }\n  .refs { padding-left: 0; list-style: none; counter-reset: ref; }\n  .refs li { counter-increment: ref; position: relative; padding-left: 44px; margin-bottom: 10px; }\n  .refs li::before { content: "[" counter(ref) "]"; position: absolute; left: 0; color: var(--muted); font-variant-numeric: tabular-nums; }\n  .refs li:target { background: var(--accent-soft); border-radius: 6px; }\n  .refs .src { color: var(--muted); font-size: 14px; }\n  .label { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }\n  footer.doc-foot { margin-top: 56px; padding-top: 16px; border-top: 1px solid var(--border); color: var(--muted); font-size: 13px; }\n\n  /* Phone: the menu becomes a bar at the top; without JavaScript it shows in full */\n  @media (max-width: 900px) {\n    .layout { grid-template-columns: minmax(0, 1fr); }\n    .sidebar { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--border); padding: 12px var(--gutter); }\n    .js .menu-toggle { display: inline-flex; }\n    .js .sidebar:not(.open) .toc, .js .sidebar:not(.open) .side-actions { display: none; }\n    .side-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }\n    main { padding: 24px var(--gutter) 48px; }\n  }\n  @media print {\n    .sidebar, .skip, .side-actions { display: none !important; }\n    .layout { display: block; }\n    main { padding: 0; }\n    .doc { max-width: none; }\n    a[href^="http"]::after { content: " (" attr(href) ")"; font-size: 11px; color: #475569; }\n    h2, h3 { break-after: avoid; }\n    table, figure, .callout { break-inside: avoid; }\n  }\n</style>\n</head>\n<body>\n<a class="skip" href="#content">Skip to content</a>\n<div class="layout">\n  <aside class="sidebar" id="sidebar" aria-label="Document menu">\n    <div class="side-top">\n      <p class="brand">{{Document title}}<small>{{DOC-ID}} · v{{1.0}}</small></p>\n      <button type="button" class="btn menu-toggle" aria-expanded="false" aria-controls="toc">Contents</button>\n    </div>\n    <div class="meta-mini">\n      <!-- TEMPLATE: status is one of Draft, In review, Released, Superseded, Retired (class draft / released / retired). -->\n      <span class="chip released">{{Released}}</span>\n      <span>Released <time datetime="{{2026-12-03}}">{{3 Dec 2026}}</time></span>\n    </div>\n    <nav class="toc" id="toc" aria-label="Contents">\n      <p class="toc-title">Contents</p>\n      <ol>\n        <li><a href="#summary">1. Summary</a></li>\n        <li><a href="#context">2. Context and scope</a></li>\n        <li><a href="#design">3. {{Main body}}</a>\n          <ol>\n            <li><a href="#design-overview">3.1 Overview</a></li>\n            <li><a href="#design-details">3.2 Details</a></li>\n          </ol>\n        </li>\n        <li><a href="#decisions">4. Decisions, assumptions and open questions</a></li>\n        <li><a href="#references">5. References</a></li>\n        <li><a href="#document-control">6. Document control</a></li>\n      </ol>\n    </nav>\n    <div class="side-actions">\n      <button type="button" class="btn" id="themeToggle">Theme</button>\n      <button type="button" class="btn" id="printDoc">Print</button>\n    </div>\n  </aside>\n\n  <main id="content" tabindex="-1">\n    <article class="doc">\n      <header class="doc-head">\n        <p class="eyebrow">{{Document type, e.g. Runbook · Low-level design · Verification report}}</p>\n        <h1>{{Document title}}</h1>\n        <!-- TEMPLATE: conclusion first. Audience, purpose and the main conclusion or required action in two sentences. -->\n        <p class="lead">{{For [audience]: [the conclusion, decision or action required]. [Why it matters in one sentence].}}</p>\n        <dl class="meta">\n          <div><dt>Document ID</dt><dd>{{DOC-ID}}</dd></div>\n          <div><dt>Version</dt><dd>{{1.0}} · <a href="#document-control">history</a></dd></div>\n          <div><dt>Status</dt><dd>{{Released}}</dd></div>\n          <div><dt>Release date</dt><dd><time datetime="{{2026-12-03}}">{{3 Dec 2026}}</time></dd></div>\n          <div><dt>Last reviewed</dt><dd><time datetime="{{2026-12-03}}">{{3 Dec 2026}}</time></dd></div>\n          <div><dt>Owner</dt><dd>{{Name, role}}</dd></div>\n          <div><dt>Approved by</dt><dd>{{Name, role}}</dd></div>\n          <div><dt>Applies to</dt><dd>{{System, service or release}}</dd></div>\n        </dl>\n      </header>\n\n      <section aria-labelledby="summary">\n        <h2 id="summary">1. Summary</h2>\n        <p>{{The outcome in plain words: what was decided, built or found, and what the reader must do next.}}</p>\n        <div class="callout"><strong>Action required</strong>{{Who does what, by when. Delete this box if there is no action.}}</div>\n      </section>\n\n      <section aria-labelledby="context">\n        <h2 id="context">2. Context and scope</h2>\n        <p>{{Why this document exists, the problem or change, and what is in and out of scope.}}</p>\n        <ul>\n          <li><span class="label">In scope:</span> {{…}}</li>\n          <li><span class="label">Out of scope:</span> {{…}}</li>\n        </ul>\n      </section>\n\n      <section aria-labelledby="design">\n        <h2 id="design">3. {{Main body}}</h2>\n        <h3 id="design-overview">3.1 Overview</h3>\n        <p>{{Explain the structure in prose; Figure 1 shows the actual components and how they connect}} <a class="cite" href="#ref-1">[1]</a>.</p>\n        <!-- TEMPLATE: replace with a diagram of the real components, steps or actors. Inline SVG uses currentColor so it follows the theme. -->\n        <figure id="fig-1">\n          <svg viewBox="0 0 720 150" role="img" aria-labelledby="fig1-title fig1-desc">\n            <title id="fig1-title">Figure 1: {{diagram title}}</title>\n            <desc id="fig1-desc">{{Text description: A sends requests to B, which stores results in C.}}</desc>\n            <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="currentColor"/></marker></defs>\n            <g fill="none" stroke="currentColor" stroke-width="1.5" style="color: var(--muted)">\n              <rect x="10" y="40" width="180" height="70" rx="10"/>\n              <rect x="270" y="40" width="180" height="70" rx="10"/>\n              <rect x="530" y="40" width="180" height="70" rx="10"/>\n              <line x1="190" y1="75" x2="266" y2="75" marker-end="url(#arrow)"/>\n              <line x1="450" y1="75" x2="526" y2="75" marker-end="url(#arrow)"/>\n            </g>\n            <g fill="currentColor" font-family="system-ui, sans-serif" font-size="15" text-anchor="middle" style="color: var(--text)">\n              <text x="100" y="80">{{Component A}}</text>\n              <text x="360" y="80">{{Component B}}</text>\n              <text x="620" y="80">{{Component C}}</text>\n              <text x="228" y="64" font-size="12">{{request}}</text>\n              <text x="488" y="64" font-size="12">{{writes}}</text>\n            </g>\n          </svg>\n          <figcaption>Figure 1. {{What the reader should notice in the diagram.}}</figcaption>\n        </figure>\n\n        <h3 id="design-details">3.2 Details</h3>\n        <p>{{Detail with evidence. Label assumptions as assumptions.}}</p>\n        <div class="table-wrap">\n          <table>\n            <caption>Table 1. {{Table title}}</caption>\n            <thead><tr><th scope="col">{{Item}}</th><th scope="col">{{Value}}</th><th scope="col">{{Evidence}}</th></tr></thead>\n            <tbody>\n              <tr><td>{{…}}</td><td>{{…}}</td><td>{{Test, command or source, with date}} <a class="cite" href="#ref-2">[2]</a></td></tr>\n            </tbody>\n          </table>\n        </div>\n        <pre><code>{{command or code sample, checked on 2026-12-03}}</code></pre>\n        <div class="callout warn"><strong>Warning</strong>{{Risk, irreversible step or known limitation.}}</div>\n      </section>\n\n      <section aria-labelledby="decisions">\n        <h2 id="decisions">4. Decisions, assumptions and open questions</h2>\n        <div class="table-wrap">\n          <table>\n            <caption>Table 2. Decisions and open items</caption>\n            <thead><tr><th scope="col">ID</th><th scope="col">Type</th><th scope="col">Statement</th><th scope="col">Owner</th><th scope="col">Status</th></tr></thead>\n            <tbody>\n              <tr><td>{{D-1}}</td><td>Decision</td><td>{{…}} (see <a href="#ref-1">[1]</a>)</td><td>{{…}}</td><td>Agreed</td></tr>\n              <tr><td>{{A-1}}</td><td>Assumption</td><td>{{…}}</td><td>{{…}}</td><td>To confirm</td></tr>\n              <tr><td>{{Q-1}}</td><td>Open question</td><td>{{…}}</td><td>{{…}}</td><td>Open</td></tr>\n            </tbody>\n          </table>\n        </div>\n      </section>\n\n      <section aria-labelledby="references">\n        <h2 id="references">5. References</h2>\n        <!-- TEMPLATE: one entry per source cited above, numbered in order of first citation. Give version or date for every source. -->\n        <ol class="refs">\n          <li id="ref-1"><a href="{{https://example.com/adr-012}}">{{ADR-012 — Title of the decision}}</a><br><span class="src">{{Owner or publisher}} · version {{3}} · {{2026-11-20}} · accessed {{2026-12-03}}</span></li>\n          <li id="ref-2"><a href="{{https://example.com/test-report}}">{{Test report — name}}</a><br><span class="src">{{CI run or file path}} · {{2026-12-02}}</span></li>\n        </ol>\n      </section>\n\n      <section aria-labelledby="document-control">\n        <h2 id="document-control">6. Document control</h2>\n        <div class="table-wrap">\n          <table>\n            <caption>Version history (newest first)</caption>\n            <thead><tr><th scope="col">Version</th><th scope="col">Date</th><th scope="col">Author</th><th scope="col">Changes</th><th scope="col">Approved by</th></tr></thead>\n            <tbody>\n              <tr><td>{{1.0}}</td><td><time datetime="{{2026-12-03}}">{{2026-12-03}}</time></td><td>{{Name}}</td><td>{{Released for …}}</td><td>{{Name}}</td></tr>\n              <tr><td>{{0.2}}</td><td><time datetime="{{2026-11-28}}">{{2026-11-28}}</time></td><td>{{Name}}</td><td>{{Review comments addressed: …}}</td><td>—</td></tr>\n              <tr><td>{{0.1}}</td><td><time datetime="{{2026-11-20}}">{{2026-11-20}}</time></td><td>{{Name}}</td><td>{{First draft}}</td><td>—</td></tr>\n            </tbody>\n          </table>\n        </div>\n        <p>{{Distribution: who receives this document. Next review due: date.}}</p>\n      </section>\n\n      <footer class="doc-foot">\n        {{DOC-ID}} · Version {{1.0}} · Released <time datetime="{{2026-12-03}}">{{3 Dec 2026}}</time> · Owner {{Name}}. Printed copies are uncontrolled; the published file is the current version.\n      </footer>\n    </article>\n  </main>\n</div>\n<script>\n  // Progressive enhancement only: the document reads fully without it.\n  (function () {\n    var root = document.documentElement;\n    root.classList.add(\'js\');\n    try { var saved = localStorage.getItem(\'doc-theme\'); if (saved) root.dataset.theme = saved; } catch (e) {}\n    var theme = document.getElementById(\'themeToggle\');\n    theme.addEventListener(\'click\', function () {\n      var dark = root.dataset.theme ? root.dataset.theme === \'dark\' : matchMedia(\'(prefers-color-scheme: dark)\').matches;\n      root.dataset.theme = dark ? \'light\' : \'dark\';\n      try { localStorage.setItem(\'doc-theme\', root.dataset.theme); } catch (e) {}\n    });\n    document.getElementById(\'printDoc\').addEventListener(\'click\', function () { window.print(); });\n    var side = document.getElementById(\'sidebar\');\n    var toggle = side.querySelector(\'.menu-toggle\');\n    toggle.addEventListener(\'click\', function () {\n      var open = side.classList.toggle(\'open\');\n      toggle.setAttribute(\'aria-expanded\', String(open));\n    });\n    var links = Array.prototype.slice.call(document.querySelectorAll(\'.toc a[href^="#"]\'));\n    links.forEach(function (a) {\n      a.addEventListener(\'click\', function () { side.classList.remove(\'open\'); toggle.setAttribute(\'aria-expanded\', \'false\'); });\n    });\n    // Highlight the menu entry of the section being read.\n    var byId = {};\n    links.forEach(function (a) { byId[a.getAttribute(\'href\').slice(1)] = a; });\n    var heads = links.map(function (a) { return document.getElementById(a.getAttribute(\'href\').slice(1)); }).filter(Boolean);\n    function mark() {\n      var current = heads[0];\n      for (var i = 0; i < heads.length; i++) { if (heads[i].getBoundingClientRect().top <= innerHeight / 3) current = heads[i]; }\n      if (innerHeight + scrollY >= document.body.scrollHeight - 2) current = heads[heads.length - 1];\n      links.forEach(function (a) { a.removeAttribute(\'aria-current\'); });\n      if (current) byId[current.id].setAttribute(\'aria-current\', \'true\');\n    }\n    addEventListener(\'scroll\', mark, { passive: true });\n    mark();\n  })();\n</script>\n</body>\n</html>\n',
+    principles: [
+      'Start every new HTML document from this page, not from a blank file.',
+      'Keep the page self-contained: no external fonts, scripts or images.',
+      'Let the document type template decide the sections; this page decides the layout.',
+    ],
+    externalSkills: [],
+    reviewCriteria: [
+      'The left menu lists every h2 and h3 in the same order and numbering, and each link resolves to a stable id.',
+      'The header shows document ID, version, status, release date, owner and approvers, and they match the title, sidebar and footer.',
+      'Version history has a row per release, newest first, with date, change and approver.',
+      'References are numbered, cited inline, and each has a version or date (and an accessed date for web sources).',
+      'The page has no horizontal scroll at 375 px, works without JavaScript, and prints without the menu.',
+    ],
+    examples: [
+      'HLD-004 v1.2 for the order service: the HLD template supplies sections 1-13 as numbered h2 headings; this page supplies the left menu, the header metadata, the References list and the Document control section whose version history satisfies the HLD change log.',
+    ],
+    requirements: [
+      {
+        id: 'req-html-shell-layout',
+        label:
+          'A new HTML document keeps the template layout: left menu matching the headings, header metadata, numbered references and version history',
+        type: 'manual',
+        verify: 'file',
+      },
+    ],
+    checks: [],
+    tags: ['html', 'template', 'document', 'layout', 'version-history', 'references'],
+    priority: 90,
+    status: 'active',
+    requiredIds: [],
+    backend: null,
+    supportingLinks: [],
+  },
+  {
+    id: 'doc-format',
+    keyId: 'doc-format',
+    kind: 'preference',
+    domain: 'writing-documents',
+    title: 'Document format — HTML unless Markdown is asked for',
+    summary:
+      'Every new document is a self-contained .html file, including documents written alongside code. Markdown only when the user asks for it or when editing a file that already exists as .md.',
+    useWhen:
+      'Always: any task in this project that creates or rewrites a document — reports, runbooks, verification notes, plans, design notes, ADRs, guides — including a coding task that also writes one.',
+    content:
+      'DOCUMENT FORMAT\n- A new document is a .html file. Write it as HTML from the start; never write Markdown and convert it.\n- Use Markdown only when (a) the user explicitly asks for Markdown, or (b) you are editing a file that already exists as .md. Creating a new .md file is not editing an existing one.\n- A repository full of .md files (AGENTS.md, ADRs, docs folders) is not a decision to use Markdown for new documents. Only an explicit written instruction is; if one exists and conflicts with this rule, ask the user.\n- Subagents and delegated tasks follow the same rule; when you hand out a task that may produce a document, state the format (.html) in the brief.\n- Before writing an HTML document, load the HTML style (style "HTML — self-contained, accessible web documents") and the Document writing style (style "Document writing").\n- Start every new HTML document from the HTML document template (template "HTML document template"): left menu, version, release date, version history and references.',
+    principles: [
+      'A new document is HTML unless the user asks for Markdown.',
+      'Editing an existing .md file keeps Markdown; creating one is not editing.',
+      'Delegated work states the document format in its brief.',
+    ],
+    externalSkills: [],
+    reviewCriteria: [
+      'Every document created in the change is .html, unless the user asked for Markdown or the .md file already existed.',
+      'No document was written in Markdown and then converted.',
+      'Briefs handed to subagents or workers that may produce a document state the .html format.',
+    ],
+    examples: [
+      'A coding task also needs a verification note: the agent writes docs/verification/export-filter.html from the HTML document template, while it edits the existing README.md in Markdown.',
+    ],
+    requirements: [
+      {
+        id: 'req-doc-format',
+        label:
+          'Every new document in this change is .html, unless the user asked for Markdown or the .md file already existed',
+        type: 'manual',
+        verify: 'file',
+      },
+    ],
+    checks: [],
+    tags: ['format', 'html', 'markdown', 'documents', 'always-apply'],
+    priority: 95,
+    status: 'active',
+    requiredIds: [],
+    backend: null,
+    alwaysApply: true,
+    supportingLinks: [
+      {recordId: 'doc-html-shell', when: {activities: ['document'], formats: ['html']}},
+      {recordId: 'doc-html', when: {activities: ['document'], formats: ['html']}},
+    ],
+  },
+  {
+    id: 'security-architecture',
+    keyId: 'security-architecture',
+    kind: 'preference',
+    domain: 'architecture',
+    title: 'Security architecture — threat models, identity and zero trust',
+    summary:
+      'Threat-model each trust boundary with STRIDE, design identity and least privilege, and record mitigations and residual risks with owners.',
+    useWhen:
+      'Use when threat modelling a system or feature, designing authentication and authorization, secrets and encryption, supply-chain controls, audit logging, or securing AI agents and tool use.',
+    content:
+      'Apply this specialist guidance only to the task and artifacts actually in scope. Scale evidence to the change; do not create formal documents, infrastructure, integrations or tool installations solely because this record is available. Existing project decisions and explicit task instructions take precedence over defaults.\n\nPERSONAL PREFERENCES\nThreat-model each trust boundary with STRIDE, design identity and least privilege, and record mitigations and residual risks with owners.\n\nAPPLIES WHEN\nUse when threat modelling a system or feature, designing authentication and authorization, secrets and encryption, supply-chain controls, audit logging, or securing AI agents and tool use.\n\nPREFERRED OUTCOMES\n- Threat-model every trust boundary before choosing controls.\n- Prefer workload identities and short-lived tokens over stored secrets.\n- Deny by default and enforce authorization server-side at each boundary.\n- Treat model input, retrieved content and tool output as untrusted.\n- Record residual risk with an accepting owner and review date.\n\nDELIVERABLE EXPECTATIONS\nThreat model (data-flow diagram with trust boundaries, STRIDE threat table, mitigations), identity and access design, secret and key plan, supply-chain controls, logging and audit plan, ASVS gap list, AI threat section when applicable, residual-risk register.\n\nACCEPTANCE\nMap every boundary to at least one threat and every high threat to a mitigation or accepted residual risk. Evidence controls with configuration, scan output or test results; a designed control is not verified until tested. Report passed, failed or not verified.\n\nPROCEDURES\nUse relevant installed skills for technical steps. Their incidental defaults do not override explicit task choices or applicable personal preferences. A missing optional skill is not a reason to invent verification.',
+    principles: [
+      'Threat-model every trust boundary before choosing controls.',
+      'Prefer workload identities and short-lived tokens over stored secrets.',
+      'Deny by default and enforce authorization server-side at each boundary.',
+      'Treat model input, retrieved content and tool output as untrusted.',
+      'Record residual risk with an accepting owner and review date.',
+    ],
+    externalSkills: [],
+    reviewCriteria: [
+      'A data-flow diagram marks every trust boundary in scope.',
+      'Each boundary has STRIDE threats rated by likelihood and impact.',
+      'Every high-rated threat has a mitigation with an owner or an accepted residual risk with a review date.',
+      'Service and pipeline access uses workload identities or federated credentials; any remaining secret has storage and rotation defined.',
+      'Supply-chain controls cover dependency pinning, scanning, artifact signing and protected pipelines.',
+      'AI features address prompt injection, tool abuse and data exfiltration with least-privilege tools and approval for destructive actions.',
+    ],
+    examples: [
+      'Public order API: boundaries internet-to-gateway and API-to-database. Spoofing mitigated with OIDC tokens validated at the gateway and service; tampering with TLS and parameterised queries; repudiation with audit logs keyed by user and correlation ID.',
+      'CI/CD: the pipeline deploys with a federated workload identity scoped to one resource group; long-lived deployment keys are removed and branch protection requires review for pipeline file changes.',
+      'Support agent with ticket and email tools: retrieved ticket text is untrusted, the email tool is allow-listed to the customer on the ticket, refunds above a limit require human approval, and every tool call is logged.',
+    ],
+    requirements: [
+      {
+        id: 'req-threat-model',
+        label: 'Threat model with trust boundaries, threats, mitigations and residual risks',
+        type: 'manual',
+      },
+    ],
+    checks: [
+      {
+        type: 'not_contains',
+        value: 'TBD',
+        label:
+          'No unresolved TBD placeholders; open items are named as pending decisions with an owner',
+      },
+      {type: 'not_contains', value: 'lorem ipsum', label: 'No placeholder filler text'},
+    ],
+    tags: [
+      'security-architecture',
+      'threat model',
+      'stride',
+      'zero trust',
+      'identity',
+      'least privilege',
+      'secrets',
+      'supply chain',
+      'owasp',
+      'asvs',
+      'prompt injection',
+      'residual risk',
+    ],
+    priority: 90,
+    status: 'active',
+    requiredIds: [],
+    backend: null,
+    skillBindings: [
+      {
+        name: 'azure-compliance',
+        required: false,
+        fallback:
+          'Use an equivalent available procedure; report any unperformed validation. azure-compliance (when Azure resources are in scope and security posture or Key Vault expiry must be evidenced)',
+      },
+      {
+        name: 'entra-app-registration',
+        required: false,
+        fallback:
+          'Use an equivalent available procedure; report any unperformed validation. entra-app-registration (when an application authenticates users or services with Microsoft Entra ID)',
+      },
+      {
+        name: 'entra-agent-id',
+        required: false,
+        fallback:
+          'Use an equivalent available procedure; report any unperformed validation. entra-agent-id (when AI agents need individual Microsoft Entra identities and scoped permissions)',
+      },
+    ],
+    supportingLinks: [
+      {recordId: 'logging-tracing', when: {activities: ['architecture', 'design', 'review']}},
+    ],
+  },
 ];
 
 /** Applies the updates by style key: replaces released styles and appends new ones. */
@@ -5766,6 +5960,7 @@ export const catalogTemplates: Array<{name: string; styleKeys: string[]}> = [
       'drawing',
       'drawio',
       'writing',
+      'doc-format',
       'review-standard',
       'agent-roles-claude-lead-codex-worker',
     ],
@@ -5799,6 +5994,7 @@ export const catalogTemplates: Array<{name: string; styleKeys: string[]}> = [
       'ui-ux',
       'drawing',
       'writing',
+      'doc-format',
       'development',
       'coding-patterns',
       'logging-tracing',
@@ -5823,8 +6019,10 @@ export const catalogTemplates: Array<{name: string; styleKeys: string[]}> = [
       'development',
       'drawing',
       'writing',
+      'doc-format',
       'review-standard',
       'git',
+      'agent-roles-claude-lead-codex-worker',
     ],
   },
 ];

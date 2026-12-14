@@ -8,10 +8,11 @@ Task resolution makes applicability, conflicts and provenance visible. It does n
 
 ## What you get
 
-- **A style library** of 65 release records: development and language standards (TypeScript, C#, Python, Java, Swift, Kotlin, Dart), logging and tracing, performance and scaling, architecture, diagrams, UI/UX, review, git and 11 document templates.
+- **A style library** of 69 release records: development and language standards (TypeScript, C#, Python, Java, Swift, Kotlin, Dart), logging and tracing, performance and scaling, architecture, diagrams, UI/UX, review, git, 11 document templates and an HTML page template.
 - **Projects** that select styles, adapt them privately to a repository and report the skills and tools they still need.
 - **Agent connections** for Claude Code, Codex CLI and OpenCode (hooks and MCP), ChatGPT (read-only) and Claude Desktop.
 - **Proof-based reviews**: an agent's pass counts only with a command, a file Personal Brain checks or a captured output.
+- **Project hardening and code templates**: locked acceptance tests, a final check that decides when work is accepted, code pattern rules, and feature and operation templates agents start from ([Hardening](docs/HARDENING.md), [Code templates](docs/SCAFFOLDING.md)).
 - **Usage and effectiveness**: how often each style is loaded, and with/without comparisons on your own tasks.
 - **A learning loop** that proposes style updates from your corrections and projects; nothing changes without your consent.
 
@@ -57,26 +58,26 @@ Choose **Import library**, open an exported JSON file, inspect the preview and s
 
 ## Install
 
-Requires Node.js 22.13+; Node 24 LTS is recommended. Releases are published under the `beta` tag.
+Requires Node.js 22.13+; Node 24 LTS is recommended. Stable releases are published under the `latest` tag.
 
 ```sh
-npm install -g personal-brain-style@beta
+npm install -g personal-brain-style
 personal-brain setup
 ```
 
 Open http://127.0.0.1:4177. Setup starts the local workspace; create a project, select styles and link its repository in the UI. It does not change agent configuration automatically. Keep the process running while using the browser UI.
 
-For a temporary preview: `npx personal-brain-style@beta setup`. A global installation is recommended for daily use; agents connected from an npx copy start through npx, which is slower per hook call.
+For a temporary preview: `npx personal-brain-style setup`. A global installation is recommended for daily use; agents connected from an npx copy start through npx, which is slower per hook call.
 
 ## Fresh-install global styles
 
-The first start with a new data directory installs the bundled release catalog: 65 records (53 styles, one review checklist and 11 document templates; seven are compatibility records that keep old links working and are hidden from lists) in nine capabilities: Foundations; Quality & review; Product & analysis; Architecture; Drawing; UI/UX design; Engineering standards; Delivery & operations; Writing documents. This works with `personal-brain setup`, `personal-brain mcp` and `personal-brain seed`. Dependencies receive local IDs. The full list is in [Style catalog](docs/STYLE-CATALOG.md).
+The first start with a new data directory installs the bundled release catalog: 69 records (56 styles, one review checklist, 11 document templates and the HTML document template; seven are compatibility records that keep old links working and are hidden from lists) in nine capabilities: Foundations; Quality & review; Product & analysis; Architecture; Drawing; UI/UX design; Engineering standards; Delivery & operations; Writing documents. This works with `personal-brain setup`, `personal-brain mcp` and `personal-brain seed`. Dependencies receive local IDs. The full list is in [Style catalog](docs/STYLE-CATALOG.md).
 
 All nine capabilities are **combinable**: a project may select several styles from one capability. Switch a capability to **Pick one** (styles are alternatives, such as two palettes) under **Capabilities → Rename**, or choose **Combine styles** / **Pick one** when adding it. Pick one is refused while any project selects two styles in that capability. A style may require up to 12 others, without cycles; required styles load transitively. Format styles (Draw.io, Mermaid) are selected per project, never required.
 
-Writing documents holds Document writing plus 11 document templates (PRD, Roadmap, BRD, ADR, HLD, LLD, API specification, Database design, Test plan and test cases, Integration specification, Runbook). A style that produces a document requires its template; the requirement applies only when that document is in scope. Styles name skills by their plain installed name with a "(when …)" condition. Nothing requires installing new skills, and a missing skill never blocks work.
+Writing documents holds Document writing, the format styles, the _Document format_ rule and 11 document templates (PRD, Roadmap, BRD, ADR, HLD, LLD, API specification, Database design, Test plan and test cases, Integration specification, Runbook). A new document is a self-contained HTML file unless the user asks for Markdown or the file already exists as .md; _Document format_ is always applied in projects that select it, and the analysis, full-delivery and research project templates select it. Every new HTML document starts from the _HTML document template_: left menu, header with document ID, version, status and release date, numbered references and version history. The type template supplies the sections, the HTML template the page. A style that produces a document requires its template; the requirement applies only when that document is in scope. Each template marks its sections as required, conditional ("when …") or optional, gives the document a stable ID (HLD-NNN, BRD-NNN, PRD-NNN, TP-NNN, ADR-NNNN …) and carries a checkable requirement that the header shows that ID and every required section has its own heading. The PRD has a traceability section, and the test plan has a test case catalogue and a requirement coverage section. Styles name skills by their plain installed name with a "(when …)" condition. Nothing requires installing new skills, and a missing skill never blocks work.
 
-One style is **always applied**: _Agent roles_, sent to agents at every session start. It routes work by type (Quick, Bug, Feature, Refactor, Large or new project in slices, Review only, and Critical: the full flow for one task, only when you ask for it), treats high risk as a modifier that adds risk tests, approval and a fresh review, and splits work between Claude (lead, analysis, design, UI and integration) and Codex (building and review). Every project keeps one delivery plan (`docs/delivery-plan.html`, from the _Delivery plan and status_ template) with epics, features and tasks, whose status and "Where we are" summary Claude updates at every event so managers can see progress. Headless Claude coding workers run with Claude Code's experimental Code Mode. Worker and reviewer share one risk checklist, every branch's suite runs before its review, and each review's defect classes go into a known-traps file that later hand-offs link. To swap the roles, select _Agent roles (Codex leads)_ instead: Codex leads, Claude workers build the server code and the UI, and a fresh Codex run reviews high-risk Claude branches. A project selects one of the two; each lead playbook reaches only its lead agent, so workers load just the styles their hand-off lists. See the [workflow diagram](docs/agent-roles-flow.html).
+Besides _Document format_, one style is **always applied**: _Agent roles_, sent to agents at every session start. It routes work by type (Quick, Bug, Feature, Refactor, Large or new project in slices, Review only, and Critical: the full flow for one task, only when you ask for it), treats high risk as a modifier that adds risk tests, approval and a fresh review, and splits work between Claude (lead, analysis, design, UI and integration) and Codex (building and review). Every project keeps one delivery plan (`docs/delivery-plan.html`, from the _Delivery plan and status_ template) with epics, features and tasks, whose status and "Where we are" summary Claude updates at every event so managers can see progress. Headless Claude coding workers run with Claude Code's experimental Code Mode. Worker and reviewer share one risk checklist, every branch's suite runs before its review, and each review's defect classes go into a known-traps file that later hand-offs link. To swap the roles, select _Agent roles (Codex leads)_ instead: Codex leads, Claude workers build the server code and the UI, and a fresh Codex run reviews high-risk Claude branches. A project selects one of the two; each lead playbook reaches only its lead agent, so workers load just the styles their hand-off lists. See the [workflow diagram](docs/agent-roles-flow.html).
 
 Project templates preselect styles for a new project: **Starter** (built in), **Analysis & design only**, **Build & verify — development from agreed design**, **Full delivery — analysis to release** and **Research & proof of concept**. Manage them under **Projects → Templates**.
 
@@ -103,7 +104,7 @@ personal-brain connect opencode   # one plugin: MCP server + context
 personal-brain connect all        # all three
 ```
 
-`connect` installs the hooks (or the OpenCode plugin) and registers the MCP server with the agent's own CLI; `disconnect` removes both. Without a global install use `npx --yes personal-brain-style@beta connect …`: agents are then started through npx pinned to that version, so clearing the npx cache does not break them. **Agent setup** always shows `personal-brain …`; when that command is not installed it shows the install command and, under **Other ways to run it**, the npx form and (from a source checkout) the absolute command. If an agent CLI is missing, `connect` prints the registration command to run yourself.
+`connect` installs the hooks (or the OpenCode plugin) and registers the MCP server with the agent's own CLI; `disconnect` removes both. Without a global install use `npx --yes personal-brain-style connect …`: agents are then started through npx pinned to that version, so clearing the npx cache does not break them. **Agent setup** always shows `personal-brain …`; when that command is not installed it shows the install command and, under **Other ways to run it**, the npx form and (from a source checkout) the absolute command. If an agent CLI is missing, `connect` prints the registration command to run yourself.
 
 Restart your agent and approve hooks where required (Codex: `/hooks`). The UI provides repository linking and project personalization instructions. External skills are references; they must be installed separately.
 
@@ -167,13 +168,13 @@ Data stays in ~/.personal-brain-style by default; PB_HOME selects another direct
 
 ```sh
 personal-brain backup /absolute/path/brain-backup.sqlite
-npm install -g personal-brain-style@beta
+npm install -g personal-brain-style
 personal-brain doctor
 ```
 
-After an upgrade, **Library → … → Review catalog updates** lists release styles that changed. A style you have not edited, from any earlier release, can be updated in one step; styles with your own edits are kept and shown for manual comparison.
+After an upgrade, **Library → … → Review catalog updates** lists release styles that changed, including styles whose links to other styles changed. A style you have not edited, from any earlier release, can be updated in one step; styles with your own edits are kept and shown for manual comparison.
 
-Stop the running server before upgrading. Restart afterward. Run `personal-brain connect …` again if the installation path or npx version changes. Keep backups before upgrades; do not run an older version against a migrated database.
+Stop the running server before upgrading. Restart afterward. Run `personal-brain connect …` again if the installation path or npx version changes, and once after upgrading to 1.4.0 so Claude Code and Codex get the new `SubagentStart` hook. Keep backups before upgrades; do not run an older version against a migrated database.
 
 To uninstall, run `personal-brain disconnect all`, then `npm uninstall -g personal-brain-style`. Your database is preserved. Removing the data folder is a separate, destructive action.
 

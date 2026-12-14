@@ -1,9 +1,15 @@
 import {createHash} from 'node:crypto';
 import {BrainDB, checkInput} from '../core/database.ts';
 import {BrainError, type BrainRecord} from '../core/models.ts';
-import {catalogBaseline, catalogBaselineLinks, catalogSurfaceBaseline} from './catalog-baseline.ts';
+import {
+  catalogBaseline,
+  catalogBaselineLinks,
+  catalogSupportBaseline,
+  catalogSurfaceBaseline,
+} from './catalog-baseline.ts';
 import {globalStyleCatalog} from './global-style-catalog.ts';
 import {validateRequirements} from '../core/requirements.ts';
+import {validateApplicability} from '../core/preference-contract.ts';
 
 export const fingerprint = (r: Partial<BrainRecord>) =>
   createHash('sha256')
@@ -25,6 +31,21 @@ export const surfaceFingerprint = (r: Partial<BrainRecord>) =>
   createHash('sha256')
     .update(JSON.stringify([r.title, r.summary, r.useWhen || '', [...(r.tags || [])].sort()]))
     .digest('hex');
+/** Supporting links by style key, with normalized conditions; recorded per release like content. */
+export const supportFingerprint = (
+  links: BrainRecord['supportingLinks'],
+  keyOf = (id: string) => id,
+) =>
+  createHash('sha256')
+    .update(
+      JSON.stringify(
+        (links || []).map((l) => ({
+          recordId: keyOf(l.recordId),
+          when: validateApplicability(l.when),
+        })),
+      ),
+    )
+    .digest('hex');
 export function catalogUpgradePreview(db: BrainDB) {
   const rows = db.list({limit: 300}).filter((r) => !r.projectId);
   return rows.flatMap((current) => {
@@ -32,7 +53,18 @@ export function catalogUpgradePreview(db: BrainDB) {
     // A release can change only requirements, criteria, title, tags or Use when text; those count too.
     const surface = (r: Partial<BrainRecord>) =>
       JSON.stringify([fingerprint(r), surfaceFingerprint(r)]);
-    if (!proposed || surface(current) === surface(proposed)) {
+    const keyOf = (id: string) => db.get(id)?.keyId || id;
+    // A release that changes only links (required or supporting) is an update too.
+    const linkShape = (r: Partial<BrainRecord>, key: (id: string) => string) =>
+      JSON.stringify([
+        (r.requiredIds || []).map(key).sort(),
+        supportFingerprint(r.supportingLinks, key),
+      ]);
+    if (
+      !proposed ||
+      (surface(current) === surface(proposed) &&
+        linkShape(current, keyOf) === linkShape(proposed, (id) => id))
+    ) {
       return [];
     }
     // Summary, tags, title and Use when are released when they match a recorded release or the
@@ -53,11 +85,13 @@ export function catalogUpgradePreview(db: BrainDB) {
       releasedSurface &&
       (catalogBaseline[current.keyId!] || []).includes(fingerprint(current)) &&
       releasedLinks.includes(links) &&
-      // Supporting links count as released when they match this release's links, by style key.
+      // Supporting links count as released when they match this or a recorded release, by style key.
       (!current.supportingLinks?.length ||
-        JSON.stringify(
-          current.supportingLinks.map((l) => ({...l, recordId: db.get(l.recordId)?.keyId})),
-        ) === JSON.stringify(proposed.supportingLinks || [])) &&
+        supportFingerprint(current.supportingLinks, keyOf) ===
+          supportFingerprint(proposed.supportingLinks) ||
+        (catalogSupportBaseline[current.keyId!] || []).includes(
+          supportFingerprint(current.supportingLinks, keyOf),
+        )) &&
       // Catalog skill bindings are release content, not personal edits.
       (!current.skillBindings?.length ||
         JSON.stringify(current.skillBindings) === JSON.stringify(proposed.skillBindings || [])) &&

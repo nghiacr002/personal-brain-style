@@ -81,6 +81,8 @@ const catalogAdditions: Record<string, string[]> = {
   global_style_catalog_performance_v1: ['performance-scaling'],
   global_style_catalog_delivery_plan_v1: ['doc-delivery-plan'],
   global_style_catalog_agent_roles_codex_lead_v1: ['agent-roles-codex-lead-claude-worker'],
+  // The page template first: the format rule links to it.
+  global_style_catalog_doc_format_v1: ['doc-html-shell', 'doc-format'],
 };
 
 export function installCatalogAdditions(db: BrainDB): number {
@@ -113,6 +115,20 @@ export function installCatalogAdditions(db: BrainDB): number {
         added++;
       }
       db.db.prepare('INSERT INTO meta(key,value) VALUES(?,?)').run(marker, '1');
+    }
+    // Starter and Research predate the playbook default: give them the Claude-lead playbook unless
+    // they already have one. Runs once, so a later removal sticks; projects are never changed.
+    const playbookMarker = 'project_templates_agent_roles_v1';
+    if (!db.db.prepare('SELECT 1 FROM meta WHERE key=?').get(playbookMarker)) {
+      const lead = globalId('agent-roles-claude-lead-codex-worker');
+      const playbooks = [lead, globalId('agent-roles-codex-lead-claude-worker')].filter(Boolean);
+      for (const t of lead ? db.projectTemplates() : []) {
+        const due = t.builtIn || t.name === 'Research & proof of concept';
+        if (due && !t.styleIds.some((id) => playbooks.includes(id))) {
+          db.setTemplateStyle(t.id, lead!, true);
+        }
+      }
+      db.db.prepare('INSERT INTO meta(key,value) VALUES(?,?)').run(playbookMarker, '1');
     }
     return added;
   });

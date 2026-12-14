@@ -11,6 +11,7 @@ import {catalogTemplates} from '../src/styles/catalog-updates.ts';
 import {HARDENING_STYLE_KEY, seedPatterns} from '../src/hardening/catalog.ts';
 import {seedScaffolds} from '../src/scaffold/catalog.ts';
 import {PATTERN_DOMAIN} from '../src/core/models.ts';
+import {alwaysApplyRecords} from '../src/agents/hooks.ts';
 
 test('fresh startup installs the complete global catalog and remaps dependencies without private data', () => {
   const root = mkdtempSync(join(tmpdir(), 'brain-seed-')),
@@ -211,7 +212,12 @@ test('a fresh library gets the release templates, the agent roles style and no o
         .filter((r) => r.alwaysApply)
         .map((r) => r.keyId)
         .sort(),
-      ['agent-roles-claude-lead-codex-worker', 'agent-roles-codex-lead-claude-worker'],
+      // The document format rule applies to every project that selects it.
+      [
+        'agent-roles-claude-lead-codex-worker',
+        'agent-roles-codex-lead-claude-worker',
+        'doc-format',
+      ],
     );
     assert.doesNotMatch(JSON.stringify(shared), /\bCAB\b/);
     // Senior service standards: OpenTelemetry and log levels, performance and multi-instance scaling.
@@ -295,5 +301,58 @@ test('existing libraries receive the Codex-led agent roles style once, with its 
   } finally {
     db.close();
     rmSync(root, {recursive: true, force: true});
+  }
+});
+
+test('a project that selects Document writing gets the HTML format rule without selecting it', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pb-doc-format-'));
+  const db = new BrainDB(join(dir, 'brain.sqlite'));
+  try {
+    seedGlobalStyles(db);
+    const writing = db.list({limit: 300}).find((r) => r.keyId === 'writing')!;
+    // A project made from a template that predates doc-format selects writing only.
+    const p = db.saveProject({
+      name: 'New project',
+      description: '',
+      assignments: [{recordId: writing.id, override: null}],
+    });
+    assert.ok(
+      alwaysApplyRecords(db, p.id).some((r) => r.keyId === 'doc-format'),
+      'doc-format reaches the project through writing',
+    );
+    const bare = db.saveProject({name: 'No documents', description: '', assignments: []});
+    assert.ok(!alwaysApplyRecords(db, bare.id).some((r) => r.keyId === 'doc-format'));
+  } finally {
+    db.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('Starter and Research templates get the Claude-lead playbook once, unless they have one', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pb-playbook-'));
+  const db = new BrainDB(join(dir, 'brain.sqlite'));
+  try {
+    seedGlobalStyles(db);
+    const key = (id: string) => db.get(id)?.keyId;
+    const roles = (name: string) =>
+      db
+        .projectTemplates()
+        .find((t) => t.name === name)!
+        .styleIds.map(key)
+        .filter((k) => k?.startsWith('agent-roles'));
+    installCatalogAdditions(db);
+    assert.deepEqual(roles('Starter'), ['agent-roles-claude-lead-codex-worker']);
+    assert.deepEqual(roles('Research & proof of concept'), [
+      'agent-roles-claude-lead-codex-worker',
+    ]);
+    // A user who removes it keeps it removed.
+    const starter = db.projectTemplates()[0];
+    const lead = starter.styleIds.find((id) => key(id) === 'agent-roles-claude-lead-codex-worker')!;
+    db.setTemplateStyle(starter.id, lead, false);
+    installCatalogAdditions(db);
+    assert.deepEqual(roles('Starter'), []);
+  } finally {
+    db.close();
+    rmSync(dir, {recursive: true, force: true});
   }
 });

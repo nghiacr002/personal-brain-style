@@ -780,7 +780,8 @@ test('an agent roles playbook reaches and gates only its lead agent, never the w
       assert.ok(!alwaysApplyRecords(db, p.id, worker).some((r) => r.keyId === key), worker);
       // The lead is gated until it loads its playbook; a worker of the other kind is not.
       assert.match(gateReason(db, `${lead}:s1`, p.id) || '', new RegExp(style(key).id));
-      assert.equal(gateReason(db, `${worker}:s1`, p.id), null);
+      // Other always-apply styles (the document format rule) may still gate the worker.
+      assert.doesNotMatch(gateReason(db, `${worker}:s1`, p.id) || '', new RegExp(style(key).id));
     }
   } finally {
     db.close();
